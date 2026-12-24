@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+/*
+ * The decoder core as a whole: reset and start. The pipeline consists of
+ * blocks of 4 KiB of registers each:
+ *   0x1000 control        0x2000 entropy decoder and motion vectors
+ *   0x3000 stream unit    0x5000 (other codecs)
+ *   0x6000 picture output 0x8000 residual
+ *   0x9000 inter prediction  0xa000 reference pictures  0xb000 deblocking
+ */
+#include "hw.h"
+
+#define IRQ_STATUS	0x002c
+#define IRQ_CLEAR	0x0030
+#define IRQ_CORE		0x200
+#define CORE_START	0x1030
+#define CORE_STATUS	0x1038	/* 1: slice done */
+#define BLOCK_RESET	0x1070
+#define BUS_IDLE	0x7018
+
+static const u16 core_zero[] = {
+	0x1000, 0x1004, 0x1008, 0x100c, 0x1010, 0x1014, 0x1018, 0x101c, 0x1020, 0x1024, 0x1028,
+	0x102c, 0x1030, 0x1040, 0x1044, 0x1048, 0x1050, 0x105c, 0x10c0, 0x10c4, 0x10dc, 0x10e0,
+	0x10e4, 0x10f4, 0x1130, 0x7020, 0x7110, 0x7200, 0x7204,
+};
+static const u16 block_zero[] = {
+	0x1004, 0x2004, 0x5004, 0x5204, 0x5404, 0x5604, 0x5804, 0x5a04, 0xe028, 0x6004, 0x8004,
+	0x9004, 0xb004, 0xc004, 0x1000, 0x2000, 0x303c, 0x5000, 0x5400, 0x5600, 0x5800, 0x5a00,
+	0x6000, 0x8000, 0x9000, 0xb000, 0xc000, 0xe04c, 0xa000,
+};
+
+void core_reset(void)
+{
+	u32 i, idle;
+
+	WR(BLOCK_RESET, 0xfee);
+	for (i = idle = 0; i < 100000 && idle < 5; i++)
+		idle = RD(BUS_IDLE) ? 0 : idle + 1;
+	WR(BLOCK_RESET, 0);
+	WR(0x303c, 0);
+	WR(0x2f18, 3);
+	WR(0x3034, 3);
+	WR(0x9020, 3);
+	WR(0x1144, 0);
+	WR(CORE_STATUS, 0);
+	WR(0x1034, 0);
+	WR(0x10f0, 1);
+	for (i = 0; i < sizeof(core_zero) / 2; i++)
+		WR(core_zero[i], 0);
+	WR(0x1058, 0x10);
+	/* order of the bytes in memory */
+	WR(0x7100, 0x76543210);
+	WR(0x7104, 0xfedcba98);
+	WR(0x7108, 0x76543210);
+	WR(0x710c, 0xfedcba98);
+}
+
+void core_clear(void)
+{
+	u32 i;
+
+	for (i = 0; i < sizeof(block_zero) / 2; i++)
+		WR(block_zero[i], 0);
+}
+
+int core_run(void)
+{
+	u32 st, n = 20000000;
+
+	WR(IRQ_CLEAR, IRQ_CORE);
+	WR(IRQ_CLEAR, 0);
+	WR(0x1144, 0);
+	WR(CORE_STATUS, 0);
+	WR(CORE_START, 1);
+	/* the status follows a moment after the interrupt */
+	while (!(RD(IRQ_STATUS) & IRQ_CORE) && --n)
+		;
+	while (!RD(CORE_STATUS) && --n)
+		;
+	WR(IRQ_CLEAR, IRQ_CORE);
+	WR(IRQ_CLEAR, 0);
+	st = RD(CORE_STATUS);
+	WR(CORE_STATUS, 0);
+	return st == 1 ? 0 : st ? (int)st : -1;
+}

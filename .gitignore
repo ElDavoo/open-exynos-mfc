@@ -1,0 +1,15 @@
+*.fw
+/out/
+/ghidra/
+mfc.o
+mfc.asm
+/streams/
+/lab/*.ko
+/lab/*.o
+/lab/.*
+/lab/*.mod*
+/lab/Module.symvers
+/lab/modules.order
+/conf/au/
+/conf/src/
+__pycache__/

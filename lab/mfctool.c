@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: MIT
+/*
+ * mfctool: runs a firmware on the Exynos 7870 video codec through mfclab and
+ * decodes a stream with the command sequence of the Linux driver
+ *
+ * usage: mfctool FIRMWARE CODEC STREAM OUTPUT [-x PROGRAM] [-t TRACE] [-n FRAMES] [-m] [-v]
+ *   STREAM: access units, each with a 32 bit little endian length in front
+ *   OUTPUT: NV12 pictures in display order, without padding; with -m an MD5 sum for each
+ *   TRACE:  copy of the last 16 MiB of the shared buffer, for the firmware's log
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define BUF_SIZE	0x4000000u
+#define LAB_BASE	_IOR('M', 0, uint32_t)
+/* the shared buffer */
+#define FW_SIZE		0x100000u
+#define DEV_CTX		0x100000u
+#define INST_CTX	0x200000u
+#define INST_CTX_SIZE	0x200000u
+#define CPB		0x400000u
+#define CPB_SIZE	0x300000u
+#define SCRATCH		0x700000u
+#define SCRATCH_MAX	0x200000u
+#define MV		0x900000u
+#define DPB		0x1000000u
+#define EXTRA		0x2f00000u	/* second program, linked to this address */
+#define TRACE		0x3000000u
+#define TRACE_SIZE	0x1000000u
+
+static volatile uint32_t *regs;
+static uint8_t *buf;
+static uint32_t base;
+static int fd, verbose, sums;
+
+#define R(off) regs[(off) / 4]
+
+/* to the kernel log as well, which survives a crash */
+#define LOG(...) do { fprintf(stderr, __VA_ARGS__); if (kmsg >= 0) dprintf(kmsg, "mfctool: " __VA_ARGS__); } while (0)
+static int kmsg = -1;
+
+static void die(const char *what)
+{
+	fprintf(stderr, "%s: %s\n", what, strerror(errno));
+	exit(1);
+}
+
+static void *load(const char *path, size_t *len)
+{
+	FILE *f = fopen(path, "rb");
+	void *p;
+
+	if (!f)
+		die(path);
+	fseek(f, 0, SEEK_END);
+	*len = ftell(f);
+	rewind(f);
+	p = malloc(*len + 1);
+	if (!p || fread(p, 1, *len, f) != *len)
+		die(path);
+	fclose(f);
+	return p;
+}
+
+static int wait_irq(int ms)
+{
+	struct pollfd p = { .fd = fd, .events = POLLIN };
+	uint32_t cmd;
+
+	if (poll(&p, 1, ms) <= 0 || read(fd, &cmd, sizeof(cmd)) != sizeof(cmd))
+		return -1;
+	if (verbose)
+		LOG("<- %u error %#x\n", cmd, R(0xf074));
+	return cmd;
+}
+
+static int command(uint32_t cmd)
+{
+	if (verbose)
+		LOG("-> %u\n", cmd);
+	if (verbose)
+		LOG("state %#x cmd %u\n", R(0x7124), R(0x1100));
+	R(0x1104) = 0;
+	R(0x1100) = cmd;
+	R(0x0044) = 1;
+	return wait_irq(2000);
+}
+
+static void stream(const uint8_t *data, uint32_t len)
+{
+	memcpy(buf + CPB, data, len);
+	memset(buf + CPB + len, 0, 512);
+	__sync_synchronize();
+	R(0xf5d0) = len;
+	R(0xf5b0) = base + CPB;
+	R(0xf5b4) = CPB_SIZE;
+	R(0xf5c0) = 0;
+}
+
+/* RFC 1321, one picture at a time */
+struct md5 { uint32_t h[4]; uint64_t n; uint8_t b[64]; };
+
+static void md5_block(uint32_t *h, const uint8_t *p)
+{
+	static const uint8_t s[16] = { 7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21 };
+	static uint32_t k[64], ready;
+	uint32_t a = h[0], b = h[1], c = h[2], d = h[3], w[16];
+
+	if (!ready) {
+		for (int i = 0; i < 64; i++)
+			k[i] = (uint32_t)(int64_t)__builtin_floor(__builtin_fabs(__builtin_sin(i + 1)) * 4294967296.0);
+		ready = 1;
+	}
+	memcpy(w, p, 64);
+	for (int i = 0; i < 64; i++) {
+		uint32_t f, g, t;
+
+		switch (i >> 4) {
+		case 0: f = (b & c) | (~b & d); g = i; break;
+		case 1: f = (d & b) | (~d & c); g = (5 * i + 1) & 15; break;
+		case 2: f = b ^ c ^ d; g = (3 * i + 5) & 15; break;
+		default: f = c ^ (b | ~d); g = (7 * i) & 15;
+		}
+		t = a + f + k[i] + w[g];
+		a = d;
+		d = c;
+		c = b;
+		b += t << s[(i >> 4) * 4 + (i & 3)] | t >> (32 - s[(i >> 4) * 4 + (i & 3)]);
+	}
+	h[0] += a;
+	h[1] += b;
+	h[2] += c;
+	h[3] += d;
+}
+
+static void md5_add(struct md5 *m, const uint8_t *p, size_t n)
+{
+	while (n) {
+		size_t at = m->n & 63, k = 64 - at < n ? 64 - at : n;
+
+		memcpy(m->b + at, p, k);
+		m->n += k;
+		p += k;
+		n -= k;
+		if (!(m->n & 63))
+			md5_block(m->h, m->b);
+	}
+}
+
+static void md5_end(struct md5 *m, FILE *out)
+{
+	uint64_t bits = m->n * 8;
+	uint8_t pad = 0x80;
+
+	md5_add(m, &pad, 1);
+	for (pad = 0; (m->n & 63) != 56;)
+		md5_add(m, &pad, 1);
+	md5_add(m, (uint8_t *)&bits, 8);
+	for (int i = 0; i < 16; i++)
+		fprintf(out, "%02x", ((uint8_t *)m->h)[i]);
+	fprintf(out, "\n");
+}
+
+static uint32_t align(uint32_t v, uint32_t a) { return (v + a - 1) & ~(a - 1); }
+
+int main(int argc, char **argv)
+{
+	uint32_t w, h, shown = 0, stride, luma, chroma, mv_size, scratch, n_dpb, n_mv, inst, a, frames = 0, max = ~0u;
+	const char *trace = NULL, *extra = NULL;
+	size_t fw_len, s_len, pos = 0;
+	uint8_t *fw, *s;
+	FILE *out;
+	int r, opt, codec, done = 0;
+
+	while ((opt = getopt(argc, argv, "t:n:x:vm")) != -1)
+		switch (opt) {
+		case 't': trace = optarg; break;
+		case 'm': sums = 1; break;
+		case 'x': extra = optarg; break;
+		case 'n': max = atoi(optarg); break;
+		case 'v': verbose = 1; kmsg = open("/dev/kmsg", O_WRONLY); break;
+		default: return 2;
+		}
+	if (argc - optind != 4)
+		return 2;
+	argv += optind;
+	fw = load(argv[0], &fw_len);
+	codec = atoi(argv[1]);
+	s = load(argv[2], &s_len);
+	out = fopen(argv[3], "wb");
+	if (!out)
+		die(argv[3]);
+
+	fd = open("/dev/mfclab", O_RDWR);
+	if (fd < 0 || ioctl(fd, LAB_BASE, &base))
+		die("/dev/mfclab");
+	buf = mmap(NULL, BUF_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	regs = mmap(NULL, 0x10000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, BUF_SIZE);
+	if (buf == MAP_FAILED || regs == MAP_FAILED)
+		die("mmap");
+
+	/* reset and start, as s5p_mfc_init_hw() */
+	R(0x0000) = 0;
+	memset(buf, 0, CPB);
+	memset(buf + TRACE, 0, TRACE_SIZE);
+	memcpy(buf, fw, fw_len);
+	if (extra) {
+		size_t n;
+		uint8_t *x = load(extra, &n);
+
+		memcpy(buf + EXTRA, x, n);
+	}
+	R(0x1104) = 0;
+	R(0x1100) = 0;
+	for (int i = 0; i < 1024; i++)
+		R(0xf000 + 4 * i) = 0;
+	R(0x1070) = 0x1fff;
+	R(0x1070) = 0;
+	R(0x0054) = base;
+	__sync_synchronize();
+	R(0x0000) = 1;
+	R(0x7120) = 0;
+	if (wait_irq(1000) != 12) {
+		fprintf(stderr, "the firmware did not start\n");
+		goto end;
+	}
+	R(0xf014) = base + DEV_CTX;
+	R(0xf018) = 30 * 1024;
+	if (command(1) != 1)
+		goto fail;
+	fprintf(stderr, "firmware %06x\n", R(0xf000));
+
+	R(0xf00c) = codec;
+	R(0xf014) = base + INST_CTX;
+	R(0xf018) = codec ? 20 * 1024 : INST_CTX_SIZE;
+	R(0xf0b0) = 0;
+	if (command(2) != 2)
+		goto fail;
+	inst = R(0xf070);
+
+	/* the first access unit holds the parameter sets */
+	memcpy(&a, s, 4);
+	stream(s + 4, a);
+	R(0xf0b4) = 1u << 15 | 4 << 8;
+	R(0xf0c8) = 0x8020000;
+	R(0xf154) = 0;
+	R(0xf020) = 0;		/* NV12 */
+	R(0xf0c4) = 0;
+	R(0xf008) = inst;
+	if (command(3) != 3)
+		goto fail;
+	w = R(0xf600), h = R(0xf604);
+	n_dpb = R(0xf0f0), n_mv = R(0xf100), scratch = align(R(0xf108), 256);
+	fprintf(stderr, "%ux%u, %u pictures, %u vector buffers, scratch %#x, luma %#x chroma %#x\n", w, h, n_dpb, n_mv,
+		scratch, R(0xf0f4), R(0xf0f8));
+	if (!w || !h || w > 4096 || h > 4096)
+		goto end;
+
+	stride = align(w, 16);
+	a = align(h, 64);
+	luma = align(align(stride, 16) * align(a, 16), 256) + 64;
+	chroma = align(align(stride, 16) * align(a / 2, 16), 256) + 64;
+	mv_size = align(w, 16) / 16 * (align(h, 32) / 16) * 64 + 512;
+	n_dpb += 2;
+
+	if (scratch > SCRATCH_MAX || MV + n_mv * mv_size > DPB ||
+	    DPB + n_dpb * (align(luma, 4096) + align(chroma, 4096)) > EXTRA) {
+		fprintf(stderr, "the pictures do not fit\n");
+		goto end;
+	}
+	R(0xf130) = n_dpb;
+	R(0xf144) = luma;
+	R(0xf148) = chroma;
+	R(0xf138) = stride;
+	R(0xf13c) = stride;
+	R(0xf560) = base + SCRATCH;
+	R(0xf564) = scratch;
+	R(0xf150) = mv_size;
+	R(0xf134) = n_mv;
+	for (uint32_t i = 0; i < n_dpb; i++) {
+		uint32_t p = DPB + i * (align(luma, 4096) + align(chroma, 4096));
+
+		R(0xf160 + 4 * i) = base + p;
+		R(0xf260 + 4 * i) = base + p + align(luma, 4096);
+	}
+	for (uint32_t i = 0; i < n_mv; i++)
+		R(0xf460 + 4 * i) = base + MV + i * mv_size;
+	R(0xf008) = inst;
+	if (command(4) != 4)
+		goto fail;
+
+	while (!done && frames < max) {
+		uint32_t st;
+		int last = pos + 4 > s_len;
+		size_t from = pos;
+
+		if (!last) {
+			memcpy(&a, s + pos, 4);
+			stream(s + pos + 4, a);
+			pos += 4 + a;
+		} else {
+			R(0xf5d0) = 0;
+		}
+		R(0xf5bc) = ((1u << n_dpb) - 1) & ~shown;	/* the driver keeps the last one for the display */
+		shown = 0;
+		R(0xf5c4) = 0;
+		R(0xf008) = inst;
+		r = command(last ? 9 : 5);
+		if (r < 0)
+			goto fail;
+		st = R(0xf608);
+		if (verbose)
+			LOG("display %#x at %#x type %u, decoded %#x at %#x type %u, used %u\n", st, R(0xf60c),
+				R(0xf618), R(0xf644), R(0xf648), R(0xf654), R(0xf664));
+		if ((st & 7) == 1 || (st & 7) == 2) {
+			uint32_t y = R(0xf60c) - base, c = R(0xf610) - base;
+
+			uint32_t c1 = R(0xf61c), c2 = R(0xf620);	/* right:left, bottom:top */
+			uint32_t left = c1 & 0xffff, top = c2 & 0xffff;
+			uint32_t cw = w - left - (c1 >> 16), ch = h - top - (c2 >> 16);
+
+			shown = 1u << (y - DPB) / (align(luma, 4096) + align(chroma, 4096));
+			if (y < BUF_SIZE && c < BUF_SIZE) {
+				__sync_synchronize();
+				struct md5 m = { { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 }, 0, { 0 } };
+
+				for (uint32_t i = 0; i < ch + ch / 2; i++) {
+					uint8_t *l = i < ch ? buf + y + (top + i) * stride + left :
+							      buf + c + (top / 2 + i - ch) * stride + left;
+
+					if (sums)
+						md5_add(&m, l, cw);
+					else
+						fwrite(l, 1, cw, out);
+				}
+				if (sums)
+					md5_end(&m, out);
+			}
+			frames++;
+		}
+		if (!last && (st & 7) == 2)
+			pos = from;		/* only shown, not decoded: once more */
+		if (last && ((st & 7) == 3 || r == 9 || (st & 7) == 0))
+			done = 1;
+	}
+	fprintf(stderr, "%u pictures\n", frames);
+	goto end;
+fail:
+	fprintf(stderr, "command failed, error %#x, state %#x, debug %#x %#x\n", R(0xf074), R(0x7124), R(0x0050), R(0x004c));
+end:
+	fclose(out);
+	if (trace) {
+		FILE *t = fopen(trace, "wb");
+
+		if (t) {
+			uint32_t n = *(uint32_t *)(buf + TRACE);	/* the recorder's count of 16 byte entries */
+
+			fwrite(buf + TRACE, 1, extra && n < TRACE_SIZE / 16 - 1 ? 16 * (n + 1) : TRACE_SIZE, t);
+			fclose(t);
+		}
+	}
+	return !frames;
+}
