@@ -21,7 +21,7 @@ Also missing in the H.264 decoder: more than one video at a time, hiding of tran
 
 ## How it works
 
-The control processor of the MFC is a small ARM core that starts any firmware. Ours reads the headers of the video, keeps the list of reference pictures, and programs the decoder blocks for every slice. [`REGISTERS.md`](REGISTERS.md) describes the hardware, which has no public documentation.
+The control processor of the MFC is a small ARM core that starts any firmware. Ours reads the headers of the video, keeps the list of reference pictures, and programs the decoder blocks for every slice. [`REGISTERS.md`](REGISTERS.md) is a reference of the hardware, which has no public documentation: start-up, driver commands, stream unit, buffers, and the order of the registers for each picture and slice.
 
 - `fw/`: the firmware
 - `sim/`: runs the same code on a PC and compares its register writes with a recording
