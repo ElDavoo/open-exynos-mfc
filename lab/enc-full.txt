@@ -1,0 +1,15 @@
+# stream buffers that are too small (room=BYTES): coarser pictures, nothing behind the end
+f264 20 640x368 b_640x368 qp=10 gop=0 copt=1 frames=6 room=20480
+f264v 20 640x368 b_640x368 qp=10 gop=0 copt=0 frames=6 room=20480
+f264s 20 640x368 b_640x368 qp=10 gop=0 copt=0 frames=6 room=3000
+f264m 20 640x368 b_640x368 qp=10 gop=0 copt=0 frames=6 room=20480 slices=1 mbs=200 opt=0x100
+fhevc 26 640x368 b_640x368 qp=10 gop=0 frames=6 room=20480
+fwpp 26 640x368 b_640x368 qp=10 gop=0 copt=0x80 frames=6 room=20480
+fvp8 25 640x368 b_640x368 qp=5 gop=0 frames=6 room=20480 max=127
+fvp8c 25 640x368 b_640x368 qp=5 gop=0 frames=6 room=3000 max=127
+fvp8p 25 640x368 b_640x368 qp=5 gop=0 frames=6 room=20480 max=127 copt=0x1020
+fm4 23 640x368 b_640x368 qp=2 gop=0 frames=6 room=20480
+fh263 24 352x288 f_352x288 qp=2 gop=0 frames=6 room=20480
+f1080 20 1920x1088 d_1920x1088 qp=0 gop=0 frames=3 room=200000 copt=1
+frc 20 640x368 b_640x368 rc=2 rate=8000000 gop=0 copt=1 room=20480
+fkey 20 640x368 b_640x368 rc=2 rate=800000 gop=0 copt=1 key=5 insert=1

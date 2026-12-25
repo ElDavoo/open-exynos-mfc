@@ -6,10 +6,12 @@
  * usage: mfcenc FIRMWARE CODEC WIDTHxHEIGHT INPUT.nv12 OUTPUT [name=value...]
  *   CODEC: 20 H.264, 23 MPEG-4, 24 H.263, 25 VP8, 26 HEVC
  *   names: gop, b, qp, pqp, bqp, rc (1: the frame, 2: with the macroblocks), rate, fps, min, max, react, profile, level, slices (mode),
- *          mbs, bytes, refresh, opt, copt (options of the format), frames, key (picture that is forced to be a key), aso, 0xADDR=value
+ *          mbs, bytes, refresh, room (bytes of the stream buffer), opt, copt (options of the format), frames, key (picture that is forced to be a key), 0xADDR=value,
+ *          @PICTURE:0xADDR=value (written before this picture)
  *   program=FILE trace=FILE: the recorder, as in mfctool
- * writes OUTPUT and OUTPUT.log: one line per picture: size, type, address of the reconstruction, checksum of it
+ * writes OUTPUT and OUTPUT.log: one line per picture: size, type, address of the source, checksum of the reconstruction (sums=1)
  */
+#include <arm_acle.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdint.h>
@@ -26,6 +28,8 @@
 #define INST_CTX	0x200000u
 #define STREAM		0x400000u
 #define STREAM_SIZE	0x300000u
+#define BEHIND		4096		/* bytes behind the stream buffer that are watched */
+static uint32_t room = STREAM_SIZE;	/* of the stream buffer, as the driver gives it */
 #define SOURCE		0x700000u	/* four pictures of the input */
 #define BANK		0x4000000u	/* reconstruction, motion, work memory */
 #define EXTRA		0x2f00000u
@@ -72,6 +76,21 @@ static uint8_t *load(const char *name, size_t *len)
 	return d;
 }
 
+/* long videos do not fit into the memory as a whole */
+static uint8_t *map(const char *name, size_t *len)
+{
+	int f = open(name, O_RDONLY);
+	uint8_t *d;
+
+	*len = f < 0 ? 0 : lseek(f, 0, SEEK_END);
+	d = *len ? mmap(NULL, *len, PROT_READ, MAP_PRIVATE, f, 0) : MAP_FAILED;
+	if (d == MAP_FAILED) {
+		perror(name);
+		exit(1);
+	}
+	return d;
+}
+
 static int argc_;
 static char **argv_;
 static const char *text(const char *name)
@@ -90,19 +109,20 @@ static uint32_t opt(const char *name, uint32_t def)
 	return v ? strtoul(v, NULL, 0) : def;
 }
 
-static uint32_t sum(const uint8_t *p, uint32_t w, uint32_t h, uint32_t stride)
+/* as zlib.crc32(). The luma of a reconstruction lies in tiles of 64 x 32 pixels, chroma in lines */
+__attribute__((target("crc"))) static uint32_t sum(const uint8_t *p, uint32_t w, uint32_t h, uint32_t stride, int tiles)
 {
-	uint32_t s = 2166136261u;
+	uint32_t s = ~0u, x;
 
 	for (uint32_t y = 0; y < h; y++)
-		for (uint32_t x = 0; x < w; x++)
-			s = (s ^ p[y * stride + x]) * 16777619u;
-	return s;
+		for (x = 0; x < w; x++)
+			s = __crc32b(s, tiles ? p[y / 32 * 32 * stride + x / 64 * 2048 + y % 32 * 64 + x % 64] : p[y * stride + x]);
+	return ~s;
 }
 
 int main(int c, char **v)
 {
-	uint32_t codec, w, h, mw, mh, lw, lh, stride, luma, chroma, n_dpb, scratch, rl, rc, me, at, inst, frames, n, max, o, rcm, qp, r = 0, dy[4], dc[4];
+	uint32_t codec, w, h, mw, mh, lw, lh, stride, luma, chroma, n_dpb, scratch, rl, rc, me, at, inst, frames, n, max, o, rcm, qp, r = 0, dy[8], dc[8];
 	size_t fw_len, in_len, x_len;
 	uint8_t *fw, *in, *x;
 	int ret = 1, last = 0;
@@ -117,7 +137,7 @@ int main(int c, char **v)
 	codec = atoi(v[2]);
 	sscanf(v[3], "%ux%u", &w, &h);
 	fw = load(v[1], &fw_len);
-	in = load(v[4], &in_len);
+	in = map(v[4], &in_len);
 	out = fopen(v[5], "wb");
 	snprintf(name, sizeof(name), "%s.log", v[5]);
 	log = fopen(name, "w");
@@ -171,6 +191,7 @@ int main(int c, char **v)
 	luma = align(mw * mh * 256, 256) + 256;
 	chroma = align(mw * mh * 128, 256) + 128;
 	rcm = opt("rc", 0);
+	room = opt("room", STREAM_SIZE - BEHIND) & ~7u;
 	qp = opt("qp", 26);
 	R(0xf770) = w;
 	R(0xf774) = h;
@@ -226,7 +247,7 @@ int main(int c, char **v)
 		if (!strncmp(v[n], "0x", 2) && strchr(v[n], '='))
 			R(strtoul(v[n], NULL, 16)) = strtoul(strchr(v[n], '=') + 1, NULL, 0);
 	R(0xf9f8) = base + STREAM;
-	R(0xf9fc) = STREAM_SIZE;
+	R(0xf9fc) = room;
 	R(0xf008) = inst;
 	if ((r = command(3)) != 3)
 		goto fail;
@@ -248,7 +269,7 @@ int main(int c, char **v)
 		me = align(me + (codec == 20 ? (mw * mh + 63) / 64 * 32 : codec == 25 ? 0 : (mw * mh + 127) / 128 * 16), 16);
 	}
 	at = BANK;
-	if (!n_dpb || n_dpb > 4 || BANK + n_dpb * (rl + rc + me) + scratch > BUF_SIZE) {
+	if (!n_dpb || n_dpb > 8 || BANK + n_dpb * (rl + rc + me) + scratch > BUF_SIZE) {
 		fprintf(stderr, "%u pictures\n", n_dpb);
 		goto end;
 	}
@@ -283,25 +304,59 @@ int main(int c, char **v)
 			R(0xf9e0) = base + s;
 			R(0xf9e4) = base + s + luma;
 			R(0xf9e8) = 0;
+		} else {			/* only fetch what is waiting */
+			R(0xf9e0) = R(0xf9e4) = R(0xf9e8) = 0;
 		}
 		R(0xf9f8) = base + STREAM;
-		R(0xf9fc) = STREAM_SIZE;
+		R(0xf9fc) = room;
+		memset(buf + STREAM + room, 0x5a, BEHIND);	/* nothing may be written there */
 		R(0xfa1c) = opt("key", ~0u) == n;
+		if (rcm)
+			R(0xfa20) = opt("fps", 25) << 16 | 1;
 		R(0xfa10) = opt("slices", 0);
 		R(0xf008) = inst;
+		R(0xfa04) = 0;
+		for (o = 6; o < (uint32_t)c; o++) {	/* @PICTURE:0xADDR=value: only now */
+			char *e;
+
+			if (v[o][0] == '@' && strtoul(v[o] + 1, &e, 0) == n && *e == ':' && strchr(e, '='))
+				R(strtoul(e + 1, NULL, 16)) = strtoul(strchr(e, '=') + 1, NULL, 0);
+		}
 		__sync_synchronize();
 		clock_gettime(CLOCK_MONOTONIC, &a);
-		r = command(last ? 9 : 5);
+		r = command(last || (opt("eos", 0) && n + 1 == max) ? 9 : 5);	/* eos: the last picture comes with the command for the end */
 		clock_gettime(CLOCK_MONOTONIC, &b);
 		spent += (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6;
+		while (r == 15) {		/* one slice: go on with another buffer */
+			size = R(0xfa80);
+			fprintf(log, "%u: a slice, %u bytes, type %u, source %#x\n", n, size, R(0xfa84), R(0xfa70));
+			fwrite(buf + STREAM, 1, size, out);
+			memset(buf + STREAM, 0x55, size);
+			__sync_synchronize();
+			r = command(5);
+		}
+		for (o = BEHIND; o && *(uint64_t *)(buf + STREAM + room + o - 8) == 0x5a5a5a5a5a5a5a5aull; o -= 8)
+			;
+		if (o)
+			fprintf(stderr, "BEHIND the stream buffer: picture %u, %u bytes\n", n, o);
 		if (r != 13 && r != 9 && !(last && r == 14))
 			goto fail;
 		size = R(0xfa80);
 		fwrite(buf + STREAM, 1, size, out);
 		fprintf(log, "%u: answer %u, %u bytes, type %u, count %u, source %#x", n, r, size, R(0xfa84), R(0xfa88), R(0xfa70) - base);
-		for (uint32_t k = 0; k < n_dpb && opt("sums", 0); k++)
-			fprintf(log, " %08x/%08x", sum(buf + dy[k], w, h, align(codec == 26 ? lw * 32 : mw * 16, 64)), sum(buf + dc[k], w, h / 2, align(codec == 26 ? lw * 32 : mw * 16, 64)));
+		for (uint32_t k = 0; k < n_dpb && opt("sums", 0) && size; k++)
+			if (R(0xfa9c) - base == dy[k])
+				fprintf(log, ", %08x/%08x", sum(buf + dy[k], w, h, align(codec == 26 ? lw * 32 : mw * 16, 64), 1), sum(buf + dc[k], w, h / 2, align(codec == 26 ? lw * 32 : mw * 16, 64), 0));
+		if (R(0xfaec))
+			fprintf(log, ", q %u", R(0xfaec));
 		fprintf(log, "\n");
+		if (text("recon") && size) {	/* the reconstruction as it lies in the memory */
+			FILE *g = fopen(text("recon"), "wb");
+
+			fwrite(buf + R(0xfa9c) - base, 1, rl, g);
+			fwrite(buf + R(0xfaa0) - base, 1, rc, g);
+			fclose(g);
+		}
 		if (last && !size)
 			break;
 		if (n > max + 8)

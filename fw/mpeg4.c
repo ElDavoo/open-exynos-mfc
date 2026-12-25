@@ -26,7 +26,7 @@ static struct {
 	u32 x, y;
 } f;
 
-static u8 intra[64], inter[64];			/* in zigzag order */
+static u8 intra[64], inter[64];			/* row by row */
 static u32 configured, conf_w, conf_h, w_mb, h_mb, valid, started;
 static u32 n_bufs, stride[2], scratch, luma[MAX_BUFS], chroma[MAX_BUFS];
 static int ref[2], older, held;			/* past and future reference; a picture that waits for its turn */
@@ -817,7 +817,7 @@ int mpeg4_header(void)
 	int r;
 
 	core_reset();
-	core_clear(CORE_MPEG4);
+	core_clear(CORE_MPEG4, 0);
 	if (f.h263)
 		stream_open_h263(RD(0xf5b0) + RD(0xf5c0), RD(0xf5b0) + RD(0xf5b4), RD(0xf5d0) - RD(0xf5c0));
 	else
@@ -882,7 +882,7 @@ int mpeg4_frame(int last)
 		return nothing(out, held_type, 0);
 	}
 	core_reset();
-	core_clear(CORE_MPEG4);
+	core_clear(CORE_MPEG4, 0);
 	if (f.h263)
 		stream_open_h263(RD(0xf5b0) + RD(0xf5c0), RD(0xf5b0) + RD(0xf5b4), size);
 	else
@@ -918,8 +918,11 @@ int mpeg4_frame(int last)
 		dump();
 		sim_marker = f.h263 ? 0 : f.resync_off ? 99 : marker_bits();
 #endif
-		if (core_run(0))
+		r = core_run(0);
+		if (r)
 			err = ERR_WARNING;
+		if (r == CORE_STALL)
+			break;
 		r = RD(NEXT_BLOCK) >> 16 < h_mb && !(f.h263 ? group() : packet());
 		fill(r ? f.y * w_mb + f.x : w_mb * h_mb);
 	} while (r);

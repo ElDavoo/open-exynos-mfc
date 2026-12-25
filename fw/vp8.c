@@ -428,7 +428,7 @@ static void set_size(void)
 int vp8_header(void)
 {
 	core_reset();
-	core_clear(CORE_VP8);
+	core_clear(CORE_VP8, 0);
 	open_input();
 	if (frame_tag() || !f.key)
 		return ERR_NO_SEQ_HEADER;
@@ -523,7 +523,7 @@ int vp8_frame(int last)
 	if (last || !size)
 		return nothing(3);
 	core_reset();
-	core_clear(CORE_VP8);
+	core_clear(CORE_VP8, 0);
 	open_input();
 	if (frame_tag() || (!f.key && !started)) {
 		nothing(3);

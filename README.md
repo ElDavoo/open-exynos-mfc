@@ -6,17 +6,17 @@ It is meant for mainline Linux, postmarketOS, LineageOS and anyone who wants to 
 
 ## State
 
-**All five decoders work: H.264, HEVC, VP8, MPEG-4 and H.263. Encoding is being worked on and is not in the firmware yet.** If you need the video encoder, keep the vendor's file.
+**All decoders and all encoders of the chip work: H.264, HEVC, VP8, MPEG-4 and H.263, with the unchanged Linux driver.** One fault is open: if the device goes to sleep while it is encoding, the kernel can panic (see [known limits](#results)).
 
 | Format | Decoder | Encoder |
 |---|---|---|
-| H.264 / AVC (baseline, main, high; interlaced, MBAFF, scaling lists, monochrome) | works | not yet |
-| HEVC / H.265 (main profile, 8 bit) | works | not yet |
-| VP8 | works | not yet |
-| MPEG-4 Part 2 (simple and advanced simple profile) | works | not yet |
-| H.263 (annexes D, I, J, K, T) | works | not yet |
+| H.264 / AVC (baseline, main, high; interlaced, MBAFF, scaling lists, monochrome) | works | works |
+| HEVC / H.265 (main profile, 8 bit) | works | works |
+| VP8 | works | works |
+| MPEG-4 Part 2 (simple and advanced simple profile) | works | works |
+| H.263 (annexes D, I, J, K, T) | works | works |
 
-Pictures up to 4096x2160, 8 bits per sample. The firmware has 52 KB; the vendor's file has 778 KB.
+Pictures up to 4096x2160, 8 bits per sample. The firmware has 82 KB; the vendor's file has 778 KB.
 
 **Tested on one device only** (SM-T585). Other devices with the Exynos 7870, such as the SM-T580, and other chips with MFC v10 are untested. Other MFC versions (v5 to v9, v11, v12) have other registers; do not expect this file to work there.
 
@@ -45,7 +45,22 @@ Every picture compared with FFmpeg's, unless said otherwise.
 
 In Android 17 with the unchanged `s5p_mfc` driver, through MediaCodec: all five decoders work; the pictures of H.264, HEVC and VP8 are identical to FFmpeg's; seeking works, as do four formats at once, the same format three times at once, and 100 sleep cycles.
 
+### Encoders
+
+| Test | Result |
+|---|---|
+| Fixed quantiser, slices compared with the vendor's firmware | identical in 34 of 42 tests (H.264), 32 of 44 (HEVC) and 24 of 34 (MPEG-4, H.263); the rest differ in headers or settings, for reasons that are known |
+| Rate control, bits for the same quality | 1.6 to 7.2 % fewer than the vendor's firmware on 4 clips at 4 rates; up to 2.9 % more for recorded screens with much text (H.264) |
+| Android's MediaCodec | all five formats; portrait, key pictures on request, new bit rate while encoding, four encoders at the same time, two encoders with two decoders |
+| Speed | 1080p with 83 to 93 pictures per second |
+| Android's `screenrecord` | works at 720x1280 |
+
+The chip has no B pictures, only one reference picture and no intra refresh. All details, controls and results are in [`ENCODER.md`](ENCODER.md).
+
 Known limits:
+
+- **Sleep while encoding:** the codec did not answer after waking up, and then the kernel panicked in `s5p_mfc_release`. Tried once, and not compared with the vendor's firmware yet. Sleep with an idle codec does no harm.
+- Stopping an encoder in the middle ("flush") fails in about half of the cases, with the vendor's firmware as well: a race in the Linux driver.
 
 - No 10 bit video, no 4:2:2 or 4:4:4.
 - MPEG-4 direct mode in B pictures with several video packets gives wrong blocks. The vendor's firmware does the same: it is the hardware.
@@ -96,6 +111,8 @@ A firmware with a fault can hang the whole device until a restart. That is no da
 The control processor of the MFC is a small ARM core (ARM946E-S) that starts any firmware: there is no signature check. Ours reads the headers of the video, keeps the list of reference pictures, and programs the decoder blocks for every slice.
 
 [`REGISTERS.md`](REGISTERS.md) describes the hardware, which has no public documentation: processor, commands of the driver, memory, stream unit, bit reader, and the registers for each of the five formats.
+
+[`ENCODER.md`](ENCODER.md) does the same for the encoders and lists the faults of the vendor's firmware and of the Linux driver.
 
 It was found out in two ways: own programs running on the chip, and recordings of the register accesses that the vendor's firmware makes while it decodes known videos. What the hardware does was written down, and the code was written from that. The repository holds no code of the vendor, no disassembly and no recording.
 

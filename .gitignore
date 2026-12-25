@@ -29,3 +29,6 @@ streams/
 conf/m4/
 conf/orig/
 conf/enc/
+conf/rc/
+conf/make.log
+lab/reconnect.sh

@@ -1,0 +1,29 @@
+# VP8, fixed QP
+v_q30 25 320x240 a_320x240 qp=30 gop=0
+v_q0 25 320x240 a_320x240 qp=0 gop=0 frames=8
+v_q60 25 320x240 a_320x240 qp=60 pqp=70 gop=0
+v_q127 25 320x240 a_320x240 qp=127 gop=0 max=127
+v_gop 25 320x240 a_320x240 qp=30 gop=5
+v_176 25 176x144 e_176x144 qp=20 gop=0
+v_318 25 318x238 a_320x240 qp=30 gop=0
+v_32 25 32x32 a_320x240 qp=30 gop=0 frames=60
+v_34 25 34x98 a_320x240 qp=30 gop=0 frames=60
+v_352 25 352x288 f_352x288 qp=20 gop=0
+v_640 25 640x368 b_640x368 qp=20 gop=0
+v_720 25 1280x720 c_1280x720 qp=20 gop=0
+v_1080 25 1920x1088 d_1920x1088 qp=20 gop=0
+v_1080p 25 1088x1920 d_1920x1088 qp=40 gop=0
+v_p2 25 320x240 a_320x240 qp=30 gop=0 copt=0x1010
+v_p4 25 640x368 b_640x368 qp=30 gop=0 copt=0x1020
+v_p8 25 1280x720 c_1280x720 qp=30 gop=0 copt=0x1040
+v_p8s 25 32x32 a_320x240 qp=0 gop=0 copt=0x1040 frames=20
+v_no4 25 320x240 a_320x240 qp=30 gop=0 copt=0x1400
+v_ivf 25 320x240 a_320x240 qp=30 gop=0 copt=0
+v_pr1 25 320x240 a_320x240 qp=30 gop=0 profile=1
+v_pr2 25 320x240 a_320x240 qp=30 gop=0 profile=2
+v_pr3 25 320x240 a_320x240 qp=30 gop=0 profile=3
+v_pad 25 318x238 a_320x240 qp=30 gop=0 0xf7ac=0x80108030
+v_mv128 25 1280x720 c_1280x720 qp=20 gop=0 mvh=128 mvv=128
+v_lay2 25 320x240 a_320x240 gop=0 0xfbac=2 0xfbb0=20 0xfbb4=30
+v_lay3 25 320x240 a_320x240 gop=0 0xfbac=3 0xfbb0=20 0xfbb4=30 0xfbb8=40
+v_lay6 25 176x144 e_176x144 gop=0 0xfbac=6 0xfbb0=20 0xfbb4=22 0xfbb8=24 0xfbbc=26 0xfbc0=28 0xfbc4=30 frames=80

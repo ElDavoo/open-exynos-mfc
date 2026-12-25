@@ -1,0 +1,47 @@
+# HEVC, fixed QP
+e_q26 26 320x240 a_320x240 qp=26 gop=0
+e_q0 26 320x240 a_320x240 qp=0 gop=0 frames=5
+e_q10 26 320x240 a_320x240 qp=10 gop=0
+e_q35 26 320x240 a_320x240 qp=32 pqp=35 gop=0
+e_q51 26 320x240 a_320x240 qp=51 gop=0
+e_idr 26 320x240 a_320x240 qp=26 gop=5 copt=0x10
+e_cra 26 320x240 a_320x240 qp=26 gop=5 copt=0x8
+e_64 26 64x64 a_320x240 qp=26 gop=0 frames=20
+e_32 26 32x32 a_320x240 qp=26 gop=0 frames=20
+e_32t 26 32x480 a_320x240 qp=26 gop=0 frames=20
+e_64x32 26 64x32 a_320x240 qp=26 gop=0 frames=20
+e_wide 26 1920x32 d_1920x1088 qp=26 gop=0 frames=20
+e_96 26 96x64 a_320x240 qp=26 gop=0 frames=20
+e_176 26 176x144 e_176x144 qp=26 gop=0
+e_318 26 318x238 a_320x240 qp=26 gop=0
+e_336 26 336x240 a_320x240 qp=26 gop=0
+e_352 26 352x288 f_352x288 qp=26 gop=0
+e_640 26 640x368 b_640x368 qp=26 gop=0
+e_720 26 1280x720 c_1280x720 qp=26 gop=0
+e_1080 26 1920x1088 d_1920x1088 qp=26 gop=0
+e_1080p 26 1088x1920 d_1920x1088 qp=30 gop=0
+e_mm4 26 640x368 b_640x368 qp=26 gop=0 copt=0x100000
+e_cip 26 320x240 a_320x240 qp=26 gop=0 copt=0x20
+e_loss 26 320x240 a_320x240 qp=26 gop=0 copt=0x40 frames=5
+e_nolf 26 320x240 a_320x240 qp=26 gop=0 copt=0x100
+e_lfo 26 320x240 a_320x240 qp=26 gop=0 0xfde0=3 0xfde4=0xfffffffe
+e_strong 26 1280x720 c_1280x720 qp=36 gop=0 copt=0x8000
+e_notmv 26 320x240 a_320x240 qp=26 gop=0 copt=0x20000
+e_still 26 320x240 a_320x240 qp=26 gop=0 profile=1
+e_sl 26 320x240 a_320x240 qp=26 gop=0 slices=1 mbs=23 opt=0x100
+e_sla 26 320x240 a_320x240 qp=26 gop=0 slices=1 mbs=23 opt=0x100 copt=0x200
+e_sl720 26 1280x720 c_1280x720 qp=26 gop=0 slices=1 mbs=100 opt=0x100
+e_mv16 26 1280x720 c_1280x720 qp=26 gop=0 mvh=16 mvv=16
+e_mv128 26 1280x720 c_1280x720 qp=26 gop=0 mvh=128 mvv=128
+e_pad 26 318x238 a_320x240 qp=26 gop=0 0xf7ac=0x80108030
+e_cqp 26 320x240 a_320x240 qp=26 gop=0 0xfddc=2
+e_wpp 26 320x240 a_320x240 qp=26 gop=0 copt=0x80
+# different by intention: temporal layers
+e_lay2 26 640x368 b_640x368 copt=0x810 0xfbac=2 0xfbb0=24 0xfbb4=28 gop=0
+e_lay3 26 640x368 b_640x368 copt=0x810 0xfbac=3 0xfbb0=24 0xfbb4=28 0xfbb8=32 gop=0
+e_lay4 26 640x368 b_640x368 copt=0x10 0xfbac=4 gop=0
+e_lay6 26 176x144 e_176x144 copt=0x10 0xfbac=6 gop=0 frames=80
+e_lay7 26 176x144 e_176x144 copt=0x10 0xfbac=7 gop=0 frames=80
+e_lay3k 26 320x240 a_320x240 copt=0x10 0xfbac=3 gop=0 key=6
+e_key 26 320x240 a_320x240 gop=0 key=6 copt=0x4000000 seq=1
+e_wppj 26 640x368 b_640x368 qp=26 gop=3 copt=0x4000080 seq=1 frames=8

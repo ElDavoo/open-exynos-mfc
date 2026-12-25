@@ -19,13 +19,14 @@ struct codec {
 	u32 *start, *end;
 };
 #define STATE(name)	extern u32 __##name##_start[], __##name##_end[];
-STATE(h264) STATE(hevc) STATE(vp8) STATE(mpeg4)
+STATE(h264) STATE(hevc) STATE(vp8) STATE(mpeg4) STATE(enc)
 
 static const struct codec h264 = { h264_open, h264_header, h264_buffers, h264_frame, h264_flush, h264_close, __h264_start, __h264_end };
 static const struct codec hevc = { hevc_open, hevc_header, hevc_buffers, hevc_frame, hevc_flush, hevc_close, __hevc_start, __hevc_end };
 static const struct codec vp8 = { vp8_open, vp8_header, vp8_buffers, vp8_frame, vp8_flush, vp8_close, __vp8_start, __vp8_end };
 static const struct codec mpeg4 = { mpeg4_open, mpeg4_header, mpeg4_buffers, mpeg4_frame, mpeg4_flush, mpeg4_close, __mpeg4_start, __mpeg4_end };
 static const struct codec h263 = { h263_open, mpeg4_header, mpeg4_buffers, mpeg4_frame, mpeg4_flush, mpeg4_close, __mpeg4_start, __mpeg4_end };
+static const struct codec encoder = { enc_open, enc_header, enc_buffers, enc_frame, enc_flush_all, enc_close, __enc_start, __enc_end };
 
 static const struct codec *codec(u32 type)
 {
@@ -35,6 +36,7 @@ static const struct codec *codec(u32 type)
 	case 8: return &h263;
 	case 14: return &vp8;
 	case 17: return &hevc;
+	case 20: case 23: case 24: case 25: case 26: return &encoder;
 	}
 	return 0;
 }
@@ -52,11 +54,12 @@ static const struct codec *codec(u32 type)
 #define ASLEEP		0x5a4c4545
 static struct { const struct codec *codec; u32 *memory; } inst[INSTANCES] __attribute__((section(".keep")));
 static u32 asleep __attribute__((section(".keep")));
-static int loaded[4];				/* whose state lies in the four places, + 1 */
+#define PLACES		5
+static int loaded[PLACES];			/* whose state lies in the places, + 1 */
 
 static int *place(const struct codec *c)
 {
-	return &loaded[c->start == __h264_start ? 0 : c->start == __hevc_start ? 1 : c->start == __vp8_start ? 2 : 3];
+	return &loaded[c->start == __h264_start ? 0 : c->start == __hevc_start ? 1 : c->start == __vp8_start ? 2 : c->start == __mpeg4_start ? 3 : 4];
 }
 static void copy(volatile u32 *to, const u32 *from, const u32 *end)
 {
@@ -112,7 +115,7 @@ static void clear(void)
 
 	for (i = 0; i < INSTANCES; i++)
 		inst[i].codec = 0;
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < PLACES; i++)
 		loaded[i] = 0;
 	asleep = 0;
 }
@@ -176,11 +179,14 @@ int main(void)
 				break;
 			default:
 				err = c->frame(cmd == H2R_LAST_FRAME);
-				answer(err ? R2H_ERR : R2H_FRAME_DONE, err);
+				if (err & ANSWER(0))
+					answer(err & 0xff, 0);
+				else
+					answer(err ? R2H_ERR : R2H_FRAME_DONE, err);
 			}
 			break;
 		case H2R_SLEEP:
-			for (i = 0; i < 4; i++)
+			for (i = 0; i < PLACES; i++)
 				save(&loaded[i]);
 			asleep = ASLEEP;
 			answer(R2H_SLEEP, 0);

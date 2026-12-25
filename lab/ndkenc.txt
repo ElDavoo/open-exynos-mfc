@@ -1,0 +1,30 @@
+# encoders through MediaCodec: sizes, rates, key pictures, changes, several at once
+avc 	avc 352x288 rc/cif rate=512000 frames=300
+hevc	hevc 352x288 rc/cif rate=512000 frames=300
+vp8	vp8 352x288 rc/cif rate=512000 frames=300
+mpeg4	mpeg4 352x288 rc/cif rate=512000 frames=300
+h263	h263 352x288 rc/cif rate=512000 frames=300
+avc_g	avc 1280x720 rc/hdr rate=4000000 frames=150 gop=1
+hevc_g	hevc 1280x720 rc/hdr rate=3000000 frames=150 gop=1
+vp8_g	vp8 1280x720 rc/hdr rate=4000000 frames=150 gop=1
+mpeg4_g	mpeg4 1280x720 rc/hdr rate=5000000 frames=150 gop=1
+h263_g	h263 352x288 rc/cif rate=512000 frames=150 gop=1
+avc_f	avc 1920x1080 rc/fhd rate=8000000 frames=120
+hevc_f	hevc 1920x1080 rc/fhd rate=6000000 frames=120
+vp8_f	vp8 1920x1080 rc/fhd rate=8000000 frames=120
+mpeg4_f	mpeg4 1920x1080 rc/fhd rate=10000000 frames=120
+avc_k	avc 352x288 rc/cif rate=300000 frames=60 key=20 at=40 newrate=900000
+hevc_k	hevc 352x288 rc/cif rate=300000 frames=60 key=20 at=40 newrate=900000
+vp8_k	vp8 352x288 rc/cif rate=300000 frames=60 key=20 at=40 newrate=900000
+mpeg4_k	mpeg4 352x288 rc/cif rate=300000 frames=60 key=20 at=40 newrate=900000
+h263_k	h263 352x288 rc/cif rate=300000 frames=60 key=20 at=40 newrate=900000
+avc_c	avc 352x288 rc/cif rate=500000 frames=60 mode=2
+avc_fl	avc 352x288 rc/cif rate=500000 frames=60 flush=20
+vp8_fl	vp8 352x288 rc/cif rate=500000 frames=60 flush=20
+hevc_a	hevc 352x288 rc/cif rate=500000 frames=30 again=1
+m1	avc 352x288 rc/cif rate=500000 frames=300
++m2	hevc 1280x720 rc/hdr rate=3000000 frames=150
++m3	vp8 416x240 rc/wqvga rate=500000 frames=150
++m4	mpeg4 352x288 rc/cif rate=700000 frames=150
+avc_p	avc 1080x1920 enc/d_1080x1920 rate=8000000 frames=60
+hevc_p	hevc 1080x1920 enc/d_1080x1920 rate=6000000 frames=60

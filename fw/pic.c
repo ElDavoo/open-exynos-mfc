@@ -26,7 +26,7 @@ static const u16 core_zero[] = {
 static const u16 block_format[] = {
 	0x1004, 0x2004, 0x5004, 0x5204, 0x5404, 0x5604, 0x5804, 0x5a04, 0xe028, 0x6004, 0x8004, 0x9004, 0xb004, 0xc004,
 };
-static const u16 block_zero[] = {
+static const u16 block_mode[] = {
 	0x1000, 0x2000, 0x303c, 0x5000, 0x5400, 0x5600, 0x5800, 0x5a00, 0x6000, 0x8000, 0x9000, 0xb000, 0xc000, 0xe04c, 0xa000,
 };
 
@@ -56,25 +56,31 @@ void core_reset(void)
 	WR(0x710c, 0xfedcba98);
 }
 
-void core_clear(u32 format)
+/* gives all blocks the format, and resets them for decoding (0) or encoding (1) */
+void core_clear(u32 format, u32 encode)
 {
 	u32 i;
 
 	for (i = 0; i < sizeof(block_format) / 2; i++)
 		WR(block_format[i], format);
-	for (i = 0; i < sizeof(block_zero) / 2; i++)
-		WR(block_zero[i], 0);
+	for (i = 0; i < sizeof(block_mode) / 2; i++)
+		WR(block_mode[i], encode);
 }
 
 /* waits for the end of the slice, or of a tile within it: then register 0x1144 becomes 3 */
+/*
+ * Damaged data can stop the core for good: it waits for bits that never come. Each wait
+ * has its own limit; after CORE_STALL the core needs a reset.
+ */
+#define CORE_WAIT	5000000			/* a third of a second (measured); the largest pictures need less than 0.1 */
 int core_finish(u32 tiles)
 {
-	u32 st, n = 20000000, tile = 0;
+	u32 st = 0, n = CORE_WAIT, tile = 0;
 
 	/* the status follows a moment after the interrupt */
 	while (!(RD(IRQ_STATUS) & IRQ_CORE) && --n)
 		;
-	while (!(st = RD(CORE_STATUS)) && !tile && --n)
+	for (n = n ? CORE_WAIT : 1; !(st = RD(CORE_STATUS)) && !tile && --n;)
 		tile = tiles && RD(0x1144) == 3;
 	WR(IRQ_CLEAR, IRQ_CORE);
 	WR(IRQ_CLEAR, 0);
@@ -82,10 +88,10 @@ int core_finish(u32 tiles)
 		st = RD(CORE_STATUS);
 	WR(0x1144, 0);
 	/* the line memories may only be switched while the bus is idle: otherwise the whole chip hangs */
-	while (RD(BUS_IDLE) && --n)
+	for (n = CORE_WAIT; RD(BUS_IDLE) && --n;)
 		;
 	WR(CORE_STATUS, 0);
-	return !n ? -1 : st == 1 ? 0 : st ? (int)st : tile ? CORE_TILE : -1;
+	return !n ? CORE_STALL : st == 1 ? 0 : st ? (int)st : tile ? CORE_TILE : CORE_STALL;
 }
 void core_start(void)
 {
@@ -123,3 +129,19 @@ u32 divide(u32 a, u32 b)
 		}
 	return q;
 }
+
+#ifndef SIM
+/* what the compiler expects of a library */
+u32 __aeabi_uidiv(u32 a, u32 b) { return divide(a, b); }
+int __aeabi_idiv(int a, int b)
+{
+	u32 q = divide(a < 0 ? -(u32)a : (u32)a, b < 0 ? -(u32)b : (u32)b);
+
+	return (a < 0) == (b < 0) ? (int)q : -(int)q;
+}
+void __aeabi_memcpy(volatile u8 *to, const u8 *from, u32 n)
+{
+	while (n--)
+		*to++ = *from++;
+}
+#endif

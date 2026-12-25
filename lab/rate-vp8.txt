@@ -1,0 +1,5 @@
+vp8_cif 25 352x288 cif 30 128,256,512,1024 rc=2 react=1 gop=0 max=127
+vp8_wqvga 25 416x240 wqvga 30 150,300,600,1200 rc=2 react=1 gop=0 max=127
+vp8_hdr 25 1280x720 hdr 30 1000,2000,4000,8000 rc=2 react=1 gop=0 max=127
+vp8_cifg 25 352x288 cif 30 128,256,512,1024 rc=2 react=1 gop=30 max=127
+vp8_hdrg 25 1280x720 hdr 30 1000,2000,4000,8000 rc=2 react=1 gop=30 max=127

@@ -47,12 +47,13 @@ void stream_load_state(const u32 *from);
 void core_reset(void);
 /* the format, for all blocks */
 enum { CORE_H264 = 0, CORE_MPEG4 = 1, CORE_VP8 = 4, CORE_HEVC = 6 };
-void core_clear(u32 format);
+void core_clear(u32 format, u32 encode);
 /* starts the decoder and waits: 0 if all went well. tiles: more than one is left in this slice */
 int core_run(u32 tiles);
 void core_start(void);			/* the same in two steps */
 int core_finish(u32 tiles);
 #define CORE_TILE	0x10000		/* a tile is done, and the slice goes on in the next one */
+#define CORE_STALL	(-1)			/* core_run(): it has stopped, reset it */
 int core_next_tile(u32 tiles);
 
 /* start.S */
@@ -91,6 +92,15 @@ int mpeg4_buffers(void);
 int mpeg4_frame(int last);
 void mpeg4_flush(void);
 void mpeg4_close(void);
+
+/* enc.c */
+int enc_open(void *memory);
+int enc_header(void);
+int enc_buffers(void);
+int enc_frame(int last);
+void enc_flush_all(void);
+void enc_close(void);
+#define ANSWER(n)	(0x10000 | (n))		/* returned by a picture: another answer than "done" */
 
 /* error codes of the driver interface, regs-mfc-v6.h and later */
 #define ERR_UNSUPPORTED		1

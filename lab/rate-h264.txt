@@ -1,0 +1,12 @@
+# as Android asks for it: no periodic key pictures, rate control for pictures and macroblocks
+cif 20 352x288 cif 30 128,256,512,1024 rc=2 react=1 gop=0
+wqvga 20 416x240 wqvga 30 150,300,600,1200 rc=2 react=1 gop=0
+hdr 20 1280x720 hdr 30 1000,2000,4000,8000 rc=2 react=1 gop=0
+screen 20 1280x720 screen 30 250,500,1000,2000 rc=2 react=1 gop=0
+fhd 20 1920x1080 fhd 30 2000,4000,8000,16000 rc=2 react=1 gop=0
+cifg 20 352x288 cif 30 128,256,512,1024 rc=2 react=1 gop=30
+hdrg 20 1280x720 hdr 30 1000,2000,4000,8000 rc=2 react=1 gop=30
+# loose control
+cifl 20 352x288 cif 30 128,256,512,1024 rc=2 react=2 gop=0
+wqvgal 20 416x240 wqvga 30 150,300,600,1200 rc=2 react=2 gop=0
+hdrl 20 1280x720 hdr 30 1000,2000,4000,8000 rc=2 react=2 gop=30

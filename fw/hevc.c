@@ -642,7 +642,7 @@ int hevc_header(void)
 	const struct hsps *q;
 
 	core_reset();
-	core_clear(CORE_HEVC);
+	core_clear(CORE_HEVC, 0);
 	open_input();
 	while ((nal = next_unit(&tid)) >= 0) {
 		if (nal == 33) {
@@ -776,7 +776,7 @@ static int begin(struct hslice *s)
 		if (pics[i].used && pics[i].show && &pics[i] != p && p->show && pics[i].order == order && pics[i].poc > poc)
 			pics[i].late++;
 	cur = p;
-	core_clear(CORE_HEVC);
+	core_clear(CORE_HEVC, 0);
 	picture_registers();
 	return 0;
 }
@@ -799,7 +799,7 @@ int hevc_frame(int last)
 		return 0;
 	}
 	core_reset();
-	core_clear(CORE_HEVC);
+	core_clear(CORE_HEVC, 0);
 	open_input();
 	while ((nal = next_unit(&tid)) >= 0) {
 		if (nal == 33) {
@@ -840,8 +840,14 @@ int hevc_frame(int last)
 #ifdef SIM
 			dump(&sl);
 #endif
-			if (run())
+			r = run();
+			if (r)
 				err = ERR_WARNING;
+			/* after a stall all other slices of the picture stall too, also with a reset (tested) */
+			if (r == CORE_STALL) {
+				pos = size;
+				break;
+			}
 			pos = stream_pos();
 			stream_seek(pos);
 		}

@@ -586,6 +586,7 @@ static void scaling(const struct pps *p)
 			WR(0x8300 + 0x40 * i + 4 * zz4[j], p->list4[order[i]][j]);
 }
 
+static u32 begun;			/* the core has started with this picture */
 static void start_picture(const struct slice *s)
 {
 	const struct pps *p = &pps[s->pps];
@@ -619,6 +620,7 @@ static void start_picture(const struct slice *s)
 	WR(0x2180, 0);
 
 	lists = 0;
+	begun = 0;
 	scaling(p);
 	block_size(0x8000, profile, s);
 	WR(0x8018, field);
@@ -785,7 +787,7 @@ static void implicit(const struct slice *s, u32 reg, s32 now, u32 parity)
 		}
 }
 
-static void start_slice(const struct slice *s, int first)
+static void start_slice(const struct slice *s)
 {
 	static const u16 types[] = { 0x1014, 0x2014 }, more[] = { 0x8014, 0xb010, 0x9014, 0x6014, 0x2114 };
 	const struct pps *p = &pps[s->pps];
@@ -853,8 +855,9 @@ static void start_slice(const struct slice *s, int first)
 	}
 	WR(0x1024, s->first_mb - udiv(s->first_mb, w_mb) * w_mb);
 	WR(0x1028, udiv(s->first_mb, w_mb) << mbaff(s));	/* pairs of macroblocks */
-	if (first)
+	if (!begun)
 		WR(0x102c, 1);			/* a new picture */
+	begun = 1;
 	WR(0x2040, 0);
 	WR(0x204c, 0);
 }
@@ -959,7 +962,7 @@ static int begin(struct slice *s)
 		cur->fields = FRAME;
 		if (s->type != 2)
 			cur->type = s->type;
-		core_clear(CORE_H264);
+		core_clear(CORE_H264, 0);
 		line_memory();
 		start_picture(s);
 		return 0;
@@ -992,10 +995,58 @@ static int begin(struct slice *s)
 	cur->crop[1] = q->crop[3] << 16 | q->crop[2];
 	cur->slot = free_slot();
 	cur->mv = cur->slot < n_mvs ? cur->slot : 0;
-	core_clear(CORE_H264);
+	core_clear(CORE_H264, 0);
 	line_memory();
 	start_picture(s);
 	return 0;
+}
+
+
+/*
+ * Macroblocks (pairs with MBAFF) that no slice brought, as data got lost: the core copies
+ * them from a reference. "start": where the header of the next slice is, to read it again,
+ * since the core moves the stream; ~0 for none.
+ */
+#define NEXT_BLOCK	0x10b4		/* row << 16 | column */
+#define RUN_SKIPPED	0x204c
+static u32 expect;			/* the macroblock that has to come next */
+static u32 units(const struct slice *s) { return w_mb * h_mb >> (s->structure != FRAME || mbaff(s)); }
+static void fill(const struct slice *s, u32 to, u32 start)
+{
+	static const u16 types[] = { 0x1014, 0x2014, 0x2114, 0x6014, 0x8014, 0x9014, 0xb010 };
+	static struct slice again;
+	const struct pic *p = 0;
+	u32 i, row = udiv(expect, w_mb);
+	int nal;
+
+	for (i = 0; i < 32; i++)		/* the newest one */
+		if (store[i] && (!p || store[i]->id > p->id))
+			p = store[i];
+	if (p && expect < to) {
+		for (i = 0; i < sizeof(types) / 2; i++)
+			WR(types[i], 1);
+		WR(0x2050, 0);
+		WR(0x2128, 0);
+		WR(0x2200, (p->slot & 31) | (s->structure == BOTTOM) << 5);
+		WR(0x908c, 0);
+		WR(0x2150, 1);			/* no deblocking */
+		WR(0x1024, expect - row * w_mb);
+		WR(0x1028, row << mbaff(s));
+		WR(0x2040, 0);
+		WR(RUN_SKIPPED, (to - expect) << mbaff(s));
+		if (!begun)
+			WR(0x102c, 1);
+		begun = 1;
+		core_run(0);
+		WR(RUN_SKIPPED, 0);
+		if (start != ~0u) {
+			stream_seek(start);
+			nal = stream_next_nal();
+			if (nal >= 0)
+				parse_slice(&again, nal);
+		}
+	}
+	expect = to;
 }
 
 static void end(struct slice *s)
@@ -1070,7 +1121,7 @@ int h264_header(void)
 	const struct sps *q;
 
 	core_reset();
-	core_clear(CORE_H264);
+	core_clear(CORE_H264, 0);
 	open_input();
 	while ((nal = stream_next_nal()) >= 0) {
 		u32 t = nal & 31;
@@ -1134,7 +1185,7 @@ int h264_buffers(void)
 int h264_frame(int last)
 {
 	int nal, err = 0, r, first;
-	u32 pos, size = RD(H_DATA_SIZE);
+	u32 pos, start, at, size = RD(H_DATA_SIZE);
 	struct pic *p, *done = 0;
 
 	if (!configured)
@@ -1157,10 +1208,10 @@ int h264_frame(int last)
 		return 0;
 	}
 	core_reset();
-	core_clear(CORE_H264);
+	core_clear(CORE_H264, 0);
 	open_input();
 	pos = 0;
-	while ((nal = stream_next_nal()) >= 0) {
+	while (start = stream_pos(), (nal = stream_next_nal()) >= 0) {
 		u32 t = nal & 31;
 
 		if (t == 7) {
@@ -1179,6 +1230,7 @@ int h264_frame(int last)
 				    n.delta_poc[0] != sl.delta_poc[0] || n.delta_poc[1] != sl.delta_poc[1])) {
 				/* the next picture: usually the other field, the driver sends each buffer once */
 				done = cur;
+				fill(&sl, units(&sl), start);
 				end(&sl);
 			}
 			{
@@ -1204,18 +1256,36 @@ int h264_frame(int last)
 				err = ERR_UNSUPPORTED;
 				break;
 			}
+			expect = first ? 0 : expect;
+			if (sl.first_mb > expect && sl.first_mb < units(&sl))
+				fill(&sl, sl.first_mb, start);
 			init_lists(&sl);
 			modify_lists(&sl);
-			start_slice(&sl, first);
+			start_slice(&sl);
+			at = stream_pos();
 			r = core_run(0);
 			if (r)
 				err = ERR_WARNING;
+			if (r == CORE_STALL) {
+				/* go on behind the header, with what comes next */
+				core_reset();
+				core_clear(CORE_H264, 0);
+				line_memory();
+				open_input();
+				stream_seek(at);
+				start_picture(&sl);
+				continue;
+			}
+			at = RD(NEXT_BLOCK);
+			at = (at >> 16 >> mbaff(&sl)) * w_mb + (at & 0xffff);
+			expect = at > expect ? at : expect;
 			pos = stream_pos();
 			stream_seek(pos);
 		}
 	}
 	if (cur) {
 		done = cur;
+		fill(&sl, units(&sl), ~0u);
 		end(&sl);
 	}
 	p = asps ? next_output(0) : 0;

@@ -478,6 +478,7 @@ restart:
 	fprintf(stderr, "%u pictures\n", frames);
 	goto end;
 fail:
+	fprintf(stderr, "stopped after %u pictures\n", frames);
 	fprintf(stderr, "command failed, error %#x, state %#x, debug %#x %#x\n", R(0xf074), R(0x7124), R(0x0050), R(0x004c));
 end:
 	fclose(out);

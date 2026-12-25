@@ -1,0 +1,13 @@
+# slices with a limited number of bytes: check the sizes with lab/slicesize.py 1900 out/enc/FIRMWARE/s*.es
+s_v26 20 640x368 b_640x368 qp=26 gop=0 copt=0 frames=8 slices=2 bytes=1900 opt=0x100
+s_c26 20 640x368 b_640x368 qp=26 gop=5 copt=1 frames=8 slices=2 bytes=1900 opt=0x100
+s_c14 20 640x368 b_640x368 qp=14 gop=0 copt=1 frames=8 slices=2 bytes=1900 opt=0x100
+s_c40 20 640x368 b_640x368 qp=40 gop=0 copt=1 frames=8 slices=2 bytes=1900 opt=0x100
+s_hd 20 1920x1088 d_1920x1088 qp=22 gop=0 copt=1 frames=4 slices=2 bytes=1900 opt=0x100
+s_hdf 20 1920x1088 d_1920x1088 qp=6 gop=0 copt=1 frames=2 slices=2 bytes=1900 opt=0x100
+s_h26 26 640x368 b_640x368 qp=26 gop=0 frames=8 slices=2 bytes=1900 opt=0x100
+s_h14 26 640x368 b_640x368 qp=14 gop=5 frames=8 slices=2 bytes=1900 opt=0x100
+s_hh 26 1920x1088 d_1920x1088 qp=22 gop=0 frames=4 slices=2 bytes=1900 opt=0x100
+s_m4 23 640x368 b_640x368 qp=4 gop=0 frames=8 slices=2 bytes=1900 opt=0x104
+s_m8 23 640x368 b_640x368 qp=8 gop=5 frames=8 slices=2 bytes=1900 opt=0x104
+s_m1 23 640x368 b_640x368 qp=2 gop=0 frames=8 slices=1 mbs=33 opt=0x104

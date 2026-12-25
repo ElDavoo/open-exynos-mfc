@@ -1,0 +1,35 @@
+# MPEG-4 and H.263, fixed QP
+m_q8 23 320x240 a_320x240 qp=8 gop=0
+m_q1 23 320x240 a_320x240 qp=1 gop=0
+m_q31 23 320x240 a_320x240 qp=31 pqp=20 gop=0
+m_gop 23 320x240 a_320x240 qp=8 gop=5
+m_176 23 176x144 e_176x144 qp=6 gop=0
+m_352 23 352x288 f_352x288 qp=6 gop=0
+m_640 23 640x368 b_640x368 qp=6 gop=0
+m_720 23 1280x720 c_1280x720 qp=6 gop=0
+m_1080 23 1920x1088 d_1920x1088 qp=6 gop=0
+m_1080p 23 1088x1920 d_1920x1088 qp=10 gop=0
+m_318 23 318x238 a_320x240 qp=8 gop=0
+m_32 23 32x32 a_320x240 qp=8 gop=0
+m_34 23 34x98 a_320x240 qp=8 gop=0
+m_asp 23 320x240 a_320x240 qp=8 gop=0 profile=1
+m_asp720 23 1280x720 c_1280x720 qp=6 gop=0 profile=1
+m_l0 23 176x144 e_176x144 qp=6 gop=0 level=9
+m_sl1 23 320x240 a_320x240 qp=8 gop=0 slices=1 mbs=47 opt=0x100
+m_sl720 23 1280x720 c_1280x720 qp=6 gop=0 slices=1 mbs=333 opt=0x100
+m_mv 23 1280x720 c_1280x720 qp=6 gop=0 mvh=128 mvv=128
+m_mv16 23 1280x720 c_1280x720 qp=6 gop=0 mvh=16 mvv=16
+m_pad 23 318x238 a_320x240 qp=8 gop=0 0xf7ac=0x80108030
+m_seq 23 320x240 a_320x240 qp=8 gop=0 seq=1
+h_sqcif 24 128x96 e_176x144 qp=8 gop=0
+h_qcif 24 176x144 e_176x144 qp=8 gop=0
+h_cif 24 352x288 f_352x288 qp=8 gop=0
+h_4cif 24 704x576 c_1280x720 qp=8 gop=0
+h_q1 24 176x144 e_176x144 qp=1 gop=0
+h_q31 24 176x144 e_176x144 qp=31 gop=0
+h_gop 24 176x144 e_176x144 qp=8 gop=5
+h_gob 24 352x288 f_352x288 qp=8 gop=0 slices=1 mbs=22 opt=0x100
+h_320 24 320x240 a_320x240 qp=8 gop=0
+h_320g 24 320x240 a_320x240 qp=8 gop=0 slices=1 mbs=22 opt=0x100
+h_720 24 1280x720 c_1280x720 qp=8 gop=0
+h_1080 24 1920x1088 d_1920x1088 qp=8 gop=0

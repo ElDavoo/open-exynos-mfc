@@ -72,6 +72,10 @@ void trace_abort(u32 *r)
 			stop(pc, insn, addr);
 		if (load) {
 			v = insn & 0x00400000 ? *(volatile u8 *)addr : *(volatile u32 *)addr;
+#ifdef VERSION			/* let the firmware believe that this is another chip */
+			if (addr == 0xc0001ccc)
+				v = VERSION;
+#endif
 			r[rd] = v;
 		} else {
 			v = rd == 15 ? pc + 12 : r[rd];

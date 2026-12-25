@@ -1,0 +1,5 @@
+m4_cif 23 352x288 cif 30 128,256,512,1024 rc=2 react=1 gop=0
+m4_wqvga 23 416x240 wqvga 30 150,300,600,1200 rc=2 react=1 gop=0
+m4_hdr 23 1280x720 hdr 30 1000,2000,4000,8000 rc=2 react=1 gop=0
+m4_cifg 23 352x288 cif 30 128,256,512,1024 rc=2 react=1 gop=30
+m4_hdrg 23 1280x720 hdr 30 1000,2000,4000,8000 rc=2 react=1 gop=30

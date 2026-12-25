@@ -1,0 +1,44 @@
+# H.264, fixed QP: must be the same as the original's, but for the first groups of the options
+q26 20 320x240 a_320x240 qp=26 copt=1
+q26v 20 320x240 a_320x240 qp=26 gop=0
+q10 20 320x240 a_320x240 qp=10 copt=1 gop=0
+q0 20 320x240 a_320x240 qp=0 copt=1 frames=5
+q0v 20 320x240 a_320x240 qp=0 copt=0 frames=5
+q35 20 320x240 a_320x240 qp=32 pqp=35 copt=1 gop=0
+q51 20 320x240 a_320x240 qp=51 copt=1 frames=8
+s176 20 176x144 e_176x144 copt=1 gop=0
+s352 20 352x288 f_352x288 copt=1 gop=0
+s640 20 640x368 b_640x368 copt=1 gop=0
+s720 20 1280x720 c_1280x720 copt=1 gop=0
+s1080 20 1920x1088 d_1920x1088 copt=1 gop=0
+s1080v 20 1920x1088 d_1920x1088 gop=0 qp=20
+s1080l 20 1920x1088 d_1920x1088 gop=0 qp=36 copt=1
+s1080p 20 1088x1920 d_1920x1088 copt=1 gop=0
+s318 20 318x238 a_320x240 copt=1 gop=0
+s32 20 32x32 a_320x240 copt=1 gop=0 frames=20
+s34 20 34x98 a_320x240 copt=1 gop=0 frames=20
+s1920 20 1920x32 d_1920x1088 copt=1 gop=0 frames=20
+s1920x2 20 64x1920 d_1920x1088 copt=1 gop=0 frames=20
+base 20 320x240 a_320x240 profile=0 gop=0
+main 20 320x240 a_320x240 profile=1 copt=1 gop=0
+cbase 20 320x240 a_320x240 profile=3 gop=0
+slm 20 320x240 a_320x240 slices=1 mbs=47 opt=0x100 gop=0
+slmc 20 1280x720 c_1280x720 slices=1 mbs=333 opt=0x100 copt=1 gop=0
+sl1 20 176x144 e_176x144 slices=1 mbs=1 opt=0x100 frames=3
+lf1 20 320x240 a_320x240 copt=3 gop=0
+lf2 20 320x240 a_320x240 copt=5 slices=1 mbs=47 opt=0x100 gop=0
+lfab 20 320x240 a_320x240 copt=1 0xfb5c=4 0xfb60=0 gop=0
+cip 20 320x240 a_320x240 copt=0x4001 gop=0
+mv16 20 1280x720 c_1280x720 copt=1 mvh=16 mvv=16 gop=0
+mv128 20 1280x720 c_1280x720 copt=1 mvh=128 mvv=128 gop=0
+pad 20 318x238 a_320x240 copt=1 0xf7ac=0x80108030 gop=0
+nv21 20 320x240 a_320x240 copt=1 0xf020=1 gop=0
+# different by intention: temporal layers, open GOP, headers
+lay2 20 640x368 b_640x368 copt=0x101 0xfbac=2 0xfbb0=24 0xfbb4=28 gop=0
+lay3 20 640x368 b_640x368 copt=0x101 0xfbac=3 0xfbb0=24 0xfbb4=28 0xfbb8=32 gop=0
+lay4 20 640x368 b_640x368 copt=1 0xfbac=4 gop=0
+lay7 20 176x144 e_176x144 copt=1 0xfbac=7 gop=0 frames=80
+lay3k 20 320x240 a_320x240 copt=1 0xfbac=3 gop=0 key=6
+key 20 320x240 a_320x240 copt=1 gop=0 key=6
+join 20 320x240 a_320x240 copt=0x20000001 gop=5 seq=1
+eos 20 320x240 a_320x240 copt=1 eos=1
