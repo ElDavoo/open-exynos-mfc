@@ -14,6 +14,7 @@
 #define IRQ_CORE		0x200
 #define CORE_START	0x1030
 #define CORE_STATUS	0x1038	/* 1: slice done */
+#define CORE_NEXT_TILE	0x1140
 #define BLOCK_RESET	0x1070
 #define BUS_IDLE	0x7018
 
@@ -22,10 +23,11 @@ static const u16 core_zero[] = {
 	0x102c, 0x1030, 0x1040, 0x1044, 0x1048, 0x1050, 0x105c, 0x10c0, 0x10c4, 0x10dc, 0x10e0,
 	0x10e4, 0x10f4, 0x1130, 0x7020, 0x7110, 0x7200, 0x7204,
 };
+static const u16 block_format[] = {
+	0x1004, 0x2004, 0x5004, 0x5204, 0x5404, 0x5604, 0x5804, 0x5a04, 0xe028, 0x6004, 0x8004, 0x9004, 0xb004, 0xc004,
+};
 static const u16 block_zero[] = {
-	0x1004, 0x2004, 0x5004, 0x5204, 0x5404, 0x5604, 0x5804, 0x5a04, 0xe028, 0x6004, 0x8004,
-	0x9004, 0xb004, 0xc004, 0x1000, 0x2000, 0x303c, 0x5000, 0x5400, 0x5600, 0x5800, 0x5a00,
-	0x6000, 0x8000, 0x9000, 0xb000, 0xc000, 0xe04c, 0xa000,
+	0x1000, 0x2000, 0x303c, 0x5000, 0x5400, 0x5600, 0x5800, 0x5a00, 0x6000, 0x8000, 0x9000, 0xb000, 0xc000, 0xe04c, 0xa000,
 };
 
 void core_reset(void)
@@ -54,31 +56,70 @@ void core_reset(void)
 	WR(0x710c, 0xfedcba98);
 }
 
-void core_clear(void)
+void core_clear(u32 format)
 {
 	u32 i;
 
+	for (i = 0; i < sizeof(block_format) / 2; i++)
+		WR(block_format[i], format);
 	for (i = 0; i < sizeof(block_zero) / 2; i++)
 		WR(block_zero[i], 0);
 }
 
-int core_run(void)
+/* waits for the end of the slice, or of a tile within it: then register 0x1144 becomes 3 */
+int core_finish(u32 tiles)
 {
-	u32 st, n = 20000000;
+	u32 st, n = 20000000, tile = 0;
 
+	/* the status follows a moment after the interrupt */
+	while (!(RD(IRQ_STATUS) & IRQ_CORE) && --n)
+		;
+	while (!(st = RD(CORE_STATUS)) && !tile && --n)
+		tile = tiles && RD(0x1144) == 3;
+	WR(IRQ_CLEAR, IRQ_CORE);
+	WR(IRQ_CLEAR, 0);
+	if (!st)
+		st = RD(CORE_STATUS);
+	WR(0x1144, 0);
+	/* the line memories may only be switched while the bus is idle: otherwise the whole chip hangs */
+	while (RD(BUS_IDLE) && --n)
+		;
+	WR(CORE_STATUS, 0);
+	return !n ? -1 : st == 1 ? 0 : st ? (int)st : tile ? CORE_TILE : -1;
+}
+void core_start(void)
+{
 	WR(IRQ_CLEAR, IRQ_CORE);
 	WR(IRQ_CLEAR, 0);
 	WR(0x1144, 0);
 	WR(CORE_STATUS, 0);
 	WR(CORE_START, 1);
-	/* the status follows a moment after the interrupt */
-	while (!(RD(IRQ_STATUS) & IRQ_CORE) && --n)
-		;
-	while (!RD(CORE_STATUS) && --n)
-		;
-	WR(IRQ_CLEAR, IRQ_CORE);
-	WR(IRQ_CLEAR, 0);
-	st = RD(CORE_STATUS);
+}
+int core_run(u32 tiles)
+{
+	core_start();
+	return core_finish(tiles);
+}
+int core_next_tile(u32 tiles)
+{
+	u32 n = 4000000;
+
+	WR(0x1144, 0);
 	WR(CORE_STATUS, 0);
-	return st == 1 ? 0 : st ? (int)st : -1;
+	while (!RD(0x311c) && --n)
+		;
+	WR(CORE_NEXT_TILE, 1);
+	return core_finish(tiles);
+}
+
+u32 divide(u32 a, u32 b)
+{
+	u32 q = 0, i;
+
+	for (i = 32; i--;)
+		if (b << i >> i == b && a >= b << i) {
+			a -= b << i;
+			q |= 1u << i;
+		}
+	return q;
 }

@@ -32,29 +32,75 @@ void stream_open(u32 addr, u32 end, u32 size);
 int stream_next_nal(void);		/* header byte of the next unit, or -1 at the end */
 u32 stream_pos(void);			/* bytes consumed */
 void stream_seek(u32 pos);
+u32 stream_bits(void);
+void stream_goto(u32 pos);		/* in bits */
+void stream_open_raw(u32 addr, u32 end, u32 size);	/* a stream without start codes */
+void stream_open_mpeg4(u32 addr, u32 end, u32 size);
+void stream_open_h263(u32 addr, u32 end, u32 size);
+int stream_next_picture(void);		/* the same for H.263 */
+void stream_raw(u32 pos, u32 k, u32 n);
+#define STREAM_STATE	18
+void stream_save(u32 *to);
+void stream_load_state(const u32 *from);
 
 /* pic.c */
 void core_reset(void);
-void core_clear(void);
-int core_run(void);			/* starts the decoder and waits, 0 if all went well */
+/* the format, for all blocks */
+enum { CORE_H264 = 0, CORE_MPEG4 = 1, CORE_VP8 = 4, CORE_HEVC = 6 };
+void core_clear(u32 format);
+/* starts the decoder and waits: 0 if all went well. tiles: more than one is left in this slice */
+int core_run(u32 tiles);
+void core_start(void);			/* the same in two steps */
+int core_finish(u32 tiles);
+#define CORE_TILE	0x10000		/* a tile is done, and the slice goes on in the next one */
+int core_next_tile(u32 tiles);
 
-/* main.c */
-extern u32 base;			/* address of the firmware for the hardware */
+/* start.S */
+void cache_drop(void);
+void rest(void);			/* until the next reset */
 
 /* h264.c */
-int h264_open(void);
+int h264_open(void *memory);
 int h264_header(void);
 int h264_buffers(void);
 int h264_frame(int last);
 void h264_flush(void);
 void h264_close(void);
 
+/* hevc.c */
+int hevc_open(void *memory);
+int hevc_header(void);
+int hevc_buffers(void);
+int hevc_frame(int last);
+void hevc_flush(void);
+void hevc_close(void);
+
+/* vp8.c */
+int vp8_open(void *memory);
+int vp8_header(void);
+int vp8_buffers(void);
+int vp8_frame(int last);
+void vp8_flush(void);
+void vp8_close(void);
+
+/* mpeg4.c */
+int mpeg4_open(void *memory);
+int h263_open(void *memory);
+int mpeg4_header(void);
+int mpeg4_buffers(void);
+int mpeg4_frame(int last);
+void mpeg4_flush(void);
+void mpeg4_close(void);
+
 /* error codes of the driver interface, regs-mfc-v6.h and later */
 #define ERR_UNSUPPORTED		1
+#define ERR_INSTANCE		2
 #define ERR_NO_SEQ_HEADER	95
 #define ERR_INCOMPLETE_FRAME	124
 #define ERR_TIMEOUT		140
 #define ERR_WARNING		160
+
+u32 divide(u32 a, u32 b);		/* pic.c; there is no instruction for it */
 
 static inline void *zero(void *p, u32 n)
 {

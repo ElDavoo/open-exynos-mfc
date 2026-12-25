@@ -927,14 +927,27 @@ static void lone_field(void)
 	half = 0;
 }
 
+/* what the driver has to bring */
+static u32 buffers(const struct sps *q) { return min(MAX_BUFS, max(q->num_refs, reorder_depth(q)) + 2); }
+/* Baseline has no B slices, and these are for the direct mode only */
+static u32 vectors(const struct sps *q) { return q->profile == 66 ? 1 : min(16, max(q->num_refs, 1)) + 1; }
+
+/* 0, or NEW_SIZE: other buffers are needed first */
+enum { NEW_SIZE = 2, NEW_SIZE_SMALLER = 3 };
 static int begin(struct slice *s)
 {
 	const struct sps *q = &sps[pps[s->pps].sps];
 	s32 poc[2];
 	int b;
 
-	if (q->mb_w != w_mb || q->mb_h != h_mb)
-		return -1;
+	if (q->mb_w != w_mb || q->mb_h != h_mb || (s->idr && buffers(q) > n_bufs) || (s->idr && vectors(q) > n_mvs)) {
+		if (!s->idr)
+			return -1;
+		lone_field();
+		for (b = 0; s->no_output && b < MAX_PICS; b++)
+			pics[b].show = 0;
+		return q->mb_w * q->mb_h < w_mb * h_mb ? NEW_SIZE_SMALLER : NEW_SIZE;
+	}
 	asps = q;
 	if (half && s->structure == FRAME - half->fields && (s32)s->frame_num == half->frame_num &&
 	    !s->ref_idc == !half->ref && (!s->idr || half->idr)) {
@@ -946,7 +959,7 @@ static int begin(struct slice *s)
 		cur->fields = FRAME;
 		if (s->type != 2)
 			cur->type = s->type;
-		core_clear();
+		core_clear(CORE_H264);
 		line_memory();
 		start_picture(s);
 		return 0;
@@ -975,9 +988,11 @@ static int begin(struct slice *s)
 	cur->paired = s->structure != FRAME;
 	cur->ref = s->ref_idc != 0;
 	cur->idr = s->idr;
+	cur->crop[0] = q->crop[1] << 16 | q->crop[0];
+	cur->crop[1] = q->crop[3] << 16 | q->crop[2];
 	cur->slot = free_slot();
 	cur->mv = cur->slot < n_mvs ? cur->slot : 0;
-	core_clear();
+	core_clear(CORE_H264);
 	line_memory();
 	start_picture(s);
 	return 0;
@@ -1003,14 +1018,11 @@ static void end(struct slice *s)
 
 static void show(struct pic *p, u32 decoded)
 {
-	const struct sps *q = asps;
-	u32 lr = q ? q->crop[1] << 16 | q->crop[0] : 0, tb = q ? q->crop[3] << 16 | q->crop[2] : 0;
-
 	WR(0xf600, 16 * w_mb);
 	WR(0xf604, 16 * h_mb);
-	WR(0xf61c, lr);
-	WR(0xf620, tb);
 	if (p) {
+		WR(0xf61c, p->crop[0]);
+		WR(0xf620, p->crop[1]);
 		WR(0xf60c, luma[p->buf]);
 		WR(0xf610, chroma[p->buf]);
 		WR(0xf618, p->type == 2 ? 1 : p->type == 0 ? 2 : 3);
@@ -1019,10 +1031,11 @@ static void show(struct pic *p, u32 decoded)
 	WR(0xf608, p ? (decoded ? 1 : 2) : decoded ? 0 : 3);
 }
 
-int h264_open(void)
+int h264_open(void *memory)
 {
-	zero(sps, sizeof(sps));
-	zero(pps, sizeof(pps));
+	sps = memory;
+	pps = (struct pps *)(sps + 32);
+	zero(memory, 32 * sizeof(*sps) + 256 * sizeof(*pps));
 	configured = 0;
 	h264_flush();
 	return 0;
@@ -1057,7 +1070,7 @@ int h264_header(void)
 	const struct sps *q;
 
 	core_reset();
-	core_clear();
+	core_clear(CORE_H264);
 	open_input();
 	while ((nal = stream_next_nal()) >= 0) {
 		u32 t = nal & 31;
@@ -1087,8 +1100,8 @@ int h264_header(void)
 	WR(0xf620, q->crop[3] << 16 | q->crop[2]);
 	WR(0xf0f4, 256 * w_mb * h_mb + 64);
 	WR(0xf0f8, 128 * w_mb * h_mb + 64);
-	WR(0xf0f0, min(MAX_BUFS, max(q->num_refs, reorder_depth(q)) + 2));
-	WR(0xf100, min(16, max(q->num_refs, 1)) + 1);
+	WR(0xf0f0, buffers(q));
+	WR(0xf100, vectors(q));
 	WR(0xf104, 1);
 	WR(0xf108, (704 * w_mb + 2176 + 255) & ~255u);
 	return 0;
@@ -1144,7 +1157,7 @@ int h264_frame(int last)
 		return 0;
 	}
 	core_reset();
-	core_clear();
+	core_clear(CORE_H264);
 	open_input();
 	pos = 0;
 	while ((nal = stream_next_nal()) >= 0) {
@@ -1177,14 +1190,24 @@ int h264_frame(int last)
 					d[i] = f[i];
 			}
 			first = !cur;
-			if (first && begin(&sl)) {
+			r = first ? begin(&sl) : 0;
+			if (r >= NEW_SIZE && !done) {
+				/* the driver fetches the rest, reads the header again and brings new buffers */
+				show(0, 0);
+				WR(0xf608, r == NEW_SIZE ? 0x10 : 0x20);
+				WR(0xf644, 3);
+				WR(0xf654, 0);
+				WR(0xf664, 0);
+				return 0;
+			}
+			if (r) {
 				err = ERR_UNSUPPORTED;
 				break;
 			}
 			init_lists(&sl);
 			modify_lists(&sl);
 			start_slice(&sl, first);
-			r = core_run();
+			r = core_run(0);
 			if (r)
 				err = ERR_WARNING;
 			pos = stream_pos();

@@ -20,7 +20,9 @@ typedef unsigned int u32;
 #define HOST2RISC_INT		REG(0x0044)
 #define HOST2RISC_CMD		REG(0x1100)
 #define RISC2HOST_CMD		REG(0x1104)
+#define RISC_BASE		REG(0x0054)	/* where the processor's address 0 lies */
 #define FW_VERSION		REG(0xf000)
+#define CONTEXT_ADDR		REG(0xf014)	/* memory of the instance */
 #define INSTANCE_ID		REG(0xf008)
 #define CODEC_TYPE		REG(0xf00c)
 #define RET_INSTANCE_ID		REG(0xf070)

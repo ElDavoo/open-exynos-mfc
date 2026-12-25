@@ -2,8 +2,8 @@
 // Parameter sets and slice header, ITU-T H.264 clause 7.3
 #include "h264.h"
 
-struct sps sps[32];
-struct pps pps[256];
+struct sps *sps;
+struct pps *pps;
 
 /* tables 7-3 and 7-4, in the order they are coded (zig-zag) */
 static const u8 flat16 = 16;

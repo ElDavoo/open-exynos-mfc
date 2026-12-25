@@ -38,6 +38,7 @@ struct pic {
 	u8 used, fields;			/* fields: decoded so far, TOP | BOTTOM */
 	u8 shrt, lng;				/* fields used for short and long-term reference */
 	u8 lt_idx, show, missing, buf, mv, slot, type, ref, idr, paired;
+	u32 crop[2];
 	u32 id;					/* counts all pictures */
 	u32 store[32];				/* id of the picture that had each number */
 };
@@ -63,8 +64,8 @@ struct slice {
 /* a reference: a picture and which of its fields */
 struct ref { struct pic *p; u8 fields; };
 
-extern struct sps sps[32];
-extern struct pps pps[256];
+extern struct sps *sps;		/* 32, in the memory of the instance */
+extern struct pps *pps;		/* 256 */
 
 int parse_sps(void);
 int parse_pps(void);
