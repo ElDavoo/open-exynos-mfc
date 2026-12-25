@@ -127,6 +127,7 @@ It was found out in two ways: own programs running on the chip, and recordings o
 ## See also
 
 - [open-exynos-gnss-firmware](https://github.com/ElDavoo/open-exynos-gnss-firmware) and [open-exynos-gnss](https://github.com/ElDavoo/open-exynos-gnss): open GPS, GLONASS and BeiDou for the same chip
+- [open-qca9377-firmware](https://github.com/ElDavoo/open-qca9377-firmware): open firmware for the Wi-Fi chip of the same tablet (Qualcomm QCA9377, ath10k)
 
 ## Licence
 
