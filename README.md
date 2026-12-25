@@ -20,6 +20,10 @@ Pictures up to 4096x2160, 8 bits per sample. The firmware has 52 KB; the vendor'
 
 **Tested on one device only** (SM-T585). Other devices with the Exynos 7870, such as the SM-T580, and other chips with MFC v10 are untested. Other MFC versions (v5 to v9, v11, v12) have other registers; do not expect this file to work there.
 
+## Devices with this chip
+
+The Exynos 7870 (`universal7870`) is in the Samsung Galaxy Tab A 10.1 2016 (SM-T580, **SM-T585**), J7 2016 (SM-J710), J7 Prime (SM-G610), A3 2017 (SM-A320), J5 2017 (SM-J530), J7 2017 / J7 Pro (SM-J730), J7 Nxt / Core (SM-J701), J6 (SM-J600), A6 2018 (SM-A600) and M10 (SM-M105). **Only the SM-T585 was tested.** The others have the same video codec (MFC v10).
+
 ## Results
 
 Every picture compared with FFmpeg's, unless said otherwise.
@@ -102,6 +106,10 @@ It was found out in two ways: own programs running on the chip, and recordings o
 | `lab/` | a kernel module and programs to test firmware without the video driver |
 | `trace/` | records the register accesses of a firmware |
 | `conf/`, `conform.sh` | the conformance tests |
+
+## See also
+
+- [open-exynos-gnss-firmware](https://github.com/ElDavoo/open-exynos-gnss-firmware) and [open-exynos-gnss](https://github.com/ElDavoo/open-exynos-gnss): open GPS, GLONASS and BeiDou for the same chip
 
 ## Licence
 
