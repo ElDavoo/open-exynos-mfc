@@ -1,44 +1,110 @@
-# Open firmware for Samsung's MFC video codec (Exynos, `s5p-mfc-v10.fw`)
+# Open source firmware for Samsung's Exynos MFC video codec (`s5p-mfc-v10.fw`)
 
-A free, from-scratch replacement for the closed firmware **`s5p-mfc-v10.fw`** of the **MFC (Multi Format Codec)**, the hardware video decoder and encoder in Samsung Exynos chips, for the unchanged Linux driver **`s5p-mfc`** (V4L2). Developed on the Exynos 7870 of the **Samsung Galaxy Tab A 10.1 2016 (SM-T585 / SM-T580)** with a mainline kernel and LineageOS 24 (Android 17).
+A free replacement, written from scratch, for the closed firmware **`s5p-mfc-v10.fw`** of the **Samsung MFC v10** (Multi Format Codec), the hardware video decoder and encoder in Exynos chips. It works with the Linux driver **`s5p-mfc`** (V4L2) without changes to the driver. Developed on the **Exynos 7870** of the **Samsung Galaxy Tab A 10.1 2016 LTE (SM-T585, gtaxllte)** with a mainline-based Linux kernel and LineageOS 24 (Android 17).
+
+It is meant for mainline Linux, postmarketOS, LineageOS and anyone who wants to know how this codec works.
 
 ## State
 
-**H.264 decoding works. Everything else is still missing, so this cannot replace the vendor's file for daily use yet.**
+**All five decoders work: H.264, HEVC, VP8, MPEG-4 and H.263. Encoding is being worked on and is not in the firmware yet.** If you need the video encoder, keep the vendor's file.
 
 | Format | Decoder | Encoder |
 |---|---|---|
-| H.264 / AVC (baseline, main, high; interlaced, MBAFF, scaling lists, monochrome) | **works** | missing |
-| HEVC / H.265 | missing | missing |
-| VP8 | missing | missing |
-| MPEG-4, H.263 | missing | missing |
+| H.264 / AVC (baseline, main, high; interlaced, MBAFF, scaling lists, monochrome) | works | not yet |
+| HEVC / H.265 (main profile, 8 bit) | works | not yet |
+| VP8 | works | not yet |
+| MPEG-4 Part 2 (simple and advanced simple profile) | works | not yet |
+| H.263 (annexes D, I, J, K, T) | works | not yet |
 
-- **170 of 170** H.264 conformance videos are decoded bit-exactly, every picture compared with FFmpeg. The vendor's firmware fails two of them (`FRExt1_Panasonic`, `FRExt2_Panasonic`).
-- Plays 720p video in Android through the ROM's own `c2.v4l2.avc.decoder`.
-- 20 KB, where the vendor's file for all formats has 778 KB.
+Pictures up to 4096x2160, 8 bits per sample. The firmware has 52 KB; the vendor's file has 778 KB.
 
-Also missing in the H.264 decoder: more than one video at a time, hiding of transmission errors, a change of the resolution within a video, and SEI data. Tested on one SM-T585 only. Other MFC versions (v5 to v12) have the same kind of control processor, as far as known, but other registers.
+**Tested on one device only** (SM-T585). Other devices with the Exynos 7870, such as the SM-T580, and other chips with MFC v10 are untested. Other MFC versions (v5 to v9, v11, v12) have other registers; do not expect this file to work there.
 
-## How it works
+## Results
 
-The control processor of the MFC is a small ARM core that starts any firmware. Ours reads the headers of the video, keeps the list of reference pictures, and programs the decoder blocks for every slice. [`REGISTERS.md`](REGISTERS.md) is a reference of the hardware, which has no public documentation: start-up, driver commands, stream unit, buffers, and the order of the registers for each picture and slice.
+Every picture compared with FFmpeg's, unless said otherwise.
 
-- `fw/`: the firmware
-- `sim/`: runs the same code on a PC and compares its register writes with a recording
-- `lab/`: a kernel module and a program to test firmware without the video driver
-- `trace/`: records the register accesses of the vendor's firmware
-- `conf/make.sh`, `conform.sh`: the conformance tests
+| Test | This firmware | Vendor's firmware |
+|---|---|---|
+| H.264 conformance videos | 177 of 177 identical | |
+| HEVC conformance videos | 134 of 137 identical | 126 of 137 |
+| VP8 test vectors | 17 of 17 official ones, 8 of 8 own ones | |
+| MPEG-4, 22 own videos | no lost pictures | loses some |
+| MPEG-4 B pictures, against FFmpeg | about 70 dB | about 50 dB |
+| MPEG-4 global motion compensation | up to 6 dB better than the vendor's | |
 
-## Building
+- The three HEVC videos that fail: `INITQP_B` is 10 bit, `PICSIZE_A` and `PICSIZE_B` are 8440 lines high.
+- MPEG-4: quality is equal to the vendor's or better. MPEG-4 and H.263 do not prescribe the inverse transform to the last bit, so their pictures are not expected to be identical to FFmpeg's.
+- H.263: annexes D, I, J, K and T behave like the vendor's firmware. Annex F works without overlapped motion compensation. Annex S is refused.
+- A change of the picture size within a video works in H.264, HEVC and VP8.
+- Speed is the same as the vendor's or better: 7.4 to 7.9 ms per picture for 1080p H.264.
+
+In Android 17 with the unchanged `s5p_mfc` driver, through MediaCodec: all five decoders work; the pictures of H.264, HEVC and VP8 are identical to FFmpeg's; seeking works, as do four formats at once, the same format three times at once, and 100 sleep cycles.
+
+Known limits:
+
+- No 10 bit video, no 4:2:2 or 4:4:4.
+- MPEG-4 direct mode in B pictures with several video packets gives wrong blocks. The vendor's firmware does the same: it is the hardware.
+- MPEG-4 global motion with two or three warping points is approximated by moving the whole picture.
+- VP8 with a sign bias on the golden frame is untested.
+- Little is done to hide transmission errors.
+
+## Build
+
+You need clang, lld and llvm-objcopy, for example from the Android NDK:
 
 ```sh
-./mk.sh      # needs clang and lld from an Android NDK, see build.sh; makes out/h264fw.bin
+NDK=/path/to/android-ndk ./mk.sh     # or without NDK= if the LLVM tools are in PATH
 ```
 
-To try it, use `out/h264fw.bin` as `/lib/firmware/s5p-mfc-v10.fw` (Android: `/vendor/firmware/`) and load the `s5p-mfc` driver again. Nothing is written to the chip.
+The result is `out/mfcfw.bin`.
+
+## Install
+
+The driver loads the firmware from a file. Nothing is written to the codec or to any chip: with the old file back, everything is as before.
+
+**Keep a copy of your original `s5p-mfc-v10.fw` first.** It cannot be downloaded from here.
+
+Try it without changing anything (rooted Android; lasts until the next restart):
+
+```sh
+./swap.sh out/mfcfw.bin      # puts it over /vendor/firmware/s5p-mfc-v10.fw and loads the driver again
+./swap.sh original           # back
+```
+
+To install it, put `out/mfcfw.bin` where your system has the file, under the name `s5p-mfc-v10.fw` (Linux: `/lib/firmware/`, Android: `/vendor/firmware/`), and load the `s5p-mfc` driver again or restart. The path of the driver module in `swap.sh` is the one of the test device.
+
+## Test
+
+The test videos and the vendor's firmware are not included. The scripts use `adb` with a rooted device; set `ANDROID_SERIAL` if more than one is attached. They need FFmpeg and Python on the PC.
+
+1. Put the conformance videos in `conf/src/` (H.264, from the ITU/JVT test suite), `conf/hevc/src/` (HEVC, ITU) and `conf/vp8/src/` (VP8 test vectors of the WebM project).
+2. `conf/make.sh` and `conf/make2.sh` make the input files and FFmpeg's checksum of every picture.
+3. Build the tools: `NDK=... lab/tool.sh mfctool` for the test program, `KDIR=/path/to/kernel/build lab/build.sh` for the kernel module `mfclab`, which gives the test program the codec in place of `s5p-mfc`.
+4. `./lab.sh load`, then `./conform.sh out/mfcfw.bin CODEC NAMES...` (codec 0 H.264, 17 HEVC, 14 VP8, 3 MPEG-4, 8 H.263), then `./lab.sh unload`.
+
+Without conformance videos, `streams.sh` and `streams2.sh` make small test videos with FFmpeg.
+
+A firmware with a fault can hang the whole device until a restart. That is no damage, but do not test on a device with unsaved work.
+
+## How it works, and how it was found out
+
+The control processor of the MFC is a small ARM core (ARM946E-S) that starts any firmware: there is no signature check. Ours reads the headers of the video, keeps the list of reference pictures, and programs the decoder blocks for every slice.
+
+[`REGISTERS.md`](REGISTERS.md) describes the hardware, which has no public documentation: processor, commands of the driver, memory, stream unit, bit reader, and the registers for each of the five formats.
+
+It was found out in two ways: own programs running on the chip, and recordings of the register accesses that the vendor's firmware makes while it decodes known videos. What the hardware does was written down, and the code was written from that. The repository holds no code of the vendor, no disassembly and no recording.
+
+| Directory | Contents |
+|---|---|
+| `fw/` | the firmware |
+| `sim/` | runs the same code on a PC and compares its register writes with a recording |
+| `lab/` | a kernel module and programs to test firmware without the video driver |
+| `trace/` | records the register accesses of a firmware |
+| `conf/`, `conform.sh` | the conformance tests |
 
 ## Licence
 
-MIT; the kernel module in `lab/` is GPL-2.0-only or MIT. The vendor's firmware and the conformance videos are not included.
+MIT; the kernel module in `lab/` is GPL-2.0-only or MIT. The vendor's firmware and the test videos are not included.
 
-This is interoperability work, not connected to Samsung. It was written with the help of an LLM (Claude).
+This is interoperability work. It is not connected to Samsung. It was written with the help of an LLM (Claude).
