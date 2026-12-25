@@ -81,9 +81,9 @@ The test videos and the vendor's firmware are not included. The scripts use `adb
 1. Put the conformance videos in `conf/src/` (H.264, from the ITU/JVT test suite), `conf/hevc/src/` (HEVC, ITU) and `conf/vp8/src/` (VP8 test vectors of the WebM project).
 2. `conf/make.sh` and `conf/make2.sh` make the input files and FFmpeg's checksum of every picture.
 3. Build the tools: `NDK=... lab/tool.sh mfctool` for the test program, `KDIR=/path/to/kernel/build lab/build.sh` for the kernel module `mfclab`, which gives the test program the codec in place of `s5p-mfc`.
-4. `./lab.sh load`, then `./conform.sh out/mfcfw.bin CODEC NAMES...` (codec 0 H.264, 17 HEVC, 14 VP8, 3 MPEG-4, 8 H.263), then `./lab.sh unload`.
+4. Run `./streams.sh` once: it makes small test videos with FFmpeg, and `lab.sh load` copies them to the device. Then `./lab.sh load`, then `./conform.sh out/mfcfw.bin CODEC NAMES...` (codec 0 H.264, 17 HEVC, 14 VP8, 3 MPEG-4, 8 H.263), then `./lab.sh unload`.
 
-Without conformance videos, `streams.sh` and `streams2.sh` make small test videos with FFmpeg.
+Without conformance videos, `./lab.sh run out/mfcfw.bin NAME` decodes one of the videos of `streams.sh` and compares it (H.264 names; `CODEC=17` and so on for those of `streams2.sh`).
 
 A firmware with a fault can hang the whole device until a restart. That is no damage, but do not test on a device with unsaved work.
 
