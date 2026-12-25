@@ -15,11 +15,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
-#define BUF_SIZE	0x4000000u
+#define BUF_SIZE	0x8000000u
 #define LAB_BASE	_IOR('M', 0, uint32_t)
 /* the shared buffer */
 #define FW_SIZE		0x100000u
@@ -82,8 +83,21 @@ static int wait_irq(int ms)
 	return cmd;
 }
 
+static double spent, longest;
+static uint32_t runs;
+static double now(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
 static int command(uint32_t cmd)
 {
+	double t = now();
+	int r;
+
 	if (verbose)
 		LOG("-> %u\n", cmd);
 	if (verbose)
@@ -91,7 +105,14 @@ static int command(uint32_t cmd)
 	R(0x1104) = 0;
 	R(0x1100) = cmd;
 	R(0x0044) = 1;
-	return wait_irq(2000);
+	r = wait_irq(2000);
+	if (cmd == 5) {
+		t = now() - t;
+		spent += t;
+		longest = t > longest ? t : longest;
+		runs++;
+	}
+	return r;
 }
 
 static void stream(const uint8_t *data, uint32_t len)
@@ -171,6 +192,28 @@ static void md5_end(struct md5 *m, FILE *out)
 
 static uint32_t align(uint32_t v, uint32_t a) { return (v + a - 1) & ~(a - 1); }
 
+/*
+ * The driver gives exactly the memory that the firmware asked for, and an access
+ * behind it is a fatal fault. Here there is room: mark it, and look at it later.
+ */
+#define BEHIND	0xa5
+static void room(uint32_t from, uint32_t to, int check, const char *name)
+{
+	uint32_t i;
+
+	if (to > from + 0x10000)
+		to = from + 0x10000;
+	if (!check) {
+		memset(buf + from, BEHIND, to - from);
+		return;
+	}
+	for (i = from; i < to; i++)
+		if (buf[i] != BEHIND) {
+			fprintf(stderr, "BEHIND the %s: written at %#x of %#x\n", name, i - from, to - from);
+			return;
+		}
+}
+
 int main(int argc, char **argv)
 {
 	uint32_t w, h, shown = 0, stride, luma, chroma, mv_size, scratch, n_dpb, n_mv, inst, a, frames = 0, max = ~0u;
@@ -178,7 +221,8 @@ int main(int argc, char **argv)
 	size_t fw_len, s_len, pos = 0;
 	uint8_t *fw, *s;
 	FILE *out;
-	int r, opt, codec, done = 0;
+	int r, opt, codec, done = 0, changing = 0, slept = 0;
+	uint32_t offset = 0;
 
 	while ((opt = getopt(argc, argv, "t:n:x:vm")) != -1)
 		switch (opt) {
@@ -211,6 +255,10 @@ int main(int argc, char **argv)
 	R(0x0000) = 0;
 	memset(buf, 0, CPB);
 	memset(buf + TRACE, 0, TRACE_SIZE);
+	if (getenv("FILL"))		/* what the work memory contains before */
+		memset(buf + SCRATCH, strtoul(getenv("FILL"), NULL, 0), SCRATCH_MAX);
+	if (getenv("FILL"))
+		memset(buf + MV, strtoul(getenv("FILL"), NULL, 0), 0x700000);
 	memcpy(buf, fw, fw_len);
 	if (extra) {
 		size_t n;
@@ -240,15 +288,16 @@ int main(int argc, char **argv)
 
 	R(0xf00c) = codec;
 	R(0xf014) = base + INST_CTX;
-	R(0xf018) = codec ? 20 * 1024 : INST_CTX_SIZE;
+	R(0xf018) = codec && codec != 17 ? 20 * 1024 : INST_CTX_SIZE;
 	R(0xf0b0) = 0;
 	if (command(2) != 2)
 		goto fail;
 	inst = R(0xf070);
 
+restart:
 	/* the first access unit holds the parameter sets */
-	memcpy(&a, s, 4);
-	stream(s + 4, a);
+	memcpy(&a, s + pos, 4);
+	stream(s + pos + 4, a);
 	R(0xf0b4) = 1u << 15 | 4 << 8;
 	R(0xf0c8) = 0x8020000;
 	R(0xf154) = 0;
@@ -261,18 +310,18 @@ int main(int argc, char **argv)
 	n_dpb = R(0xf0f0), n_mv = R(0xf100), scratch = align(R(0xf108), 256);
 	fprintf(stderr, "%ux%u, %u pictures, %u vector buffers, scratch %#x, luma %#x chroma %#x\n", w, h, n_dpb, n_mv,
 		scratch, R(0xf0f4), R(0xf0f8));
-	if (!w || !h || w > 4096 || h > 4096)
+	if (!w || !h || w > 8192 || h > 8704)
 		goto end;
 
 	stride = align(w, 16);
 	a = align(h, 64);
 	luma = align(align(stride, 16) * align(a, 16), 256) + 64;
 	chroma = align(align(stride, 16) * align(a / 2, 16), 256) + 64;
-	mv_size = align(w, 16) / 16 * (align(h, 32) / 16) * 64 + 512;
+	mv_size = codec == 17 ? align(w, 64) / 64 * (align(h, 64) / 64) * 256 + 512 : align(w, 16) / 16 * (align(h, 32) / 16) * 64 + 512;
 	n_dpb += 2;
 
 	if (scratch > SCRATCH_MAX || MV + n_mv * mv_size > DPB ||
-	    DPB + n_dpb * (align(luma, 4096) + align(chroma, 4096)) > EXTRA) {
+	    DPB + n_dpb * (align(luma, 4096) + align(chroma, 4096)) > (extra || trace ? EXTRA : BUF_SIZE)) {
 		fprintf(stderr, "the pictures do not fit\n");
 		goto end;
 	}
@@ -293,30 +342,79 @@ int main(int argc, char **argv)
 	}
 	for (uint32_t i = 0; i < n_mv; i++)
 		R(0xf460 + 4 * i) = base + MV + i * mv_size;
+#define ROOM(check) do { \
+		room(SCRATCH + scratch, SCRATCH + SCRATCH_MAX, check, "work memory"); \
+		room(MV + n_mv * mv_size, DPB, check, "motion vectors"); \
+		for (uint32_t i = 0; i < n_dpb; i++) { \
+			uint32_t p = DPB + i * (align(luma, 4096) + align(chroma, 4096)); \
+			room(p + luma, p + align(luma, 4096), check, "luma"); \
+			room(p + align(luma, 4096) + chroma, p + align(luma, 4096) + align(chroma, 4096), check, "chroma"); \
+		} \
+	} while (0)
+	ROOM(0);
 	R(0xf008) = inst;
 	if (command(4) != 4)
 		goto fail;
 
 	while (!done && frames < max) {
-		uint32_t st;
-		int last = pos + 4 > s_len;
+		uint32_t st, size = 0;
+		int last = pos + 4 > s_len || changing;
 		size_t from = pos;
 
 		if (!last) {
 			memcpy(&a, s + pos, 4);
 			stream(s + pos + 4, a);
+			size = a;
 			pos += 4 + a;
 		} else {
 			R(0xf5d0) = 0;
 		}
+		/* what the driver does on sleep: the processor starts anew, only the memory stays */
+		if (getenv("SLEEP") && frames && !((frames + 1) % atoi(getenv("SLEEP"))) && !slept) {
+			uint32_t keep[4] = { R(0xf5d0), R(0xf5b0), R(0xf5b4), R(0xf5c0) };
+
+			slept = 1;
+			if (command(7) != 7)
+				goto fail;
+			/* there the power goes off: here nothing may be left on the bus */
+			R(0x7110) = 1;
+			for (uint32_t i = 0; i < 1000000 && !(R(0x7110) & 2); i++)
+				;
+			R(0x0000) = 0;
+			R(0x1104) = 0;
+			R(0x1100) = 0;
+			for (uint32_t i = 0; i < 1024; i++)
+				R(0xf000 + 4 * i) = 0;
+			R(0x1070) = 0x1fff;
+			R(0x1070) = 0;
+			R(0x0054) = base;
+			__sync_synchronize();
+			R(0x0000) = 1;
+			R(0x7120) = 0;
+			if (wait_irq(1000) != 12 || command(8) != 8) {
+				fprintf(stderr, "it does not wake up\n");
+				goto fail;
+			}
+			R(0xf5d0) = keep[0], R(0xf5b0) = keep[1], R(0xf5b4) = keep[2], R(0xf5c0) = keep[3];
+		} else {
+			slept = 0;
+		}
 		R(0xf5bc) = ((1u << n_dpb) - 1) & ~shown;	/* the driver keeps the last one for the display */
 		shown = 0;
 		R(0xf5c4) = 0;
+		R(0xf5c0) = offset;
 		R(0xf008) = inst;
 		r = command(last ? 9 : 5);
 		if (r < 0)
 			goto fail;
 		st = R(0xf608);
+		if (st >> 4 & 3) {
+			ROOM(1);
+			/* another size: fetch the remaining pictures, then begin again */
+			changing = 1;
+			pos = from;
+			continue;
+		}
 		if (verbose)
 			LOG("display %#x at %#x type %u, decoded %#x at %#x type %u, used %u\n", st, R(0xf60c),
 				R(0xf618), R(0xf644), R(0xf648), R(0xf654), R(0xf664));
@@ -332,25 +430,51 @@ int main(int argc, char **argv)
 				__sync_synchronize();
 				struct md5 m = { { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 }, 0, { 0 } };
 
-				for (uint32_t i = 0; i < ch + ch / 2; i++) {
+				for (uint32_t i = 0; i < ch + (ch + 1) / 2; i++) {
 					uint8_t *l = i < ch ? buf + y + (top + i) * stride + left :
 							      buf + c + (top / 2 + i - ch) * stride + left;
 
 					if (sums)
-						md5_add(&m, l, cw);
+						md5_add(&m, l, i < ch ? cw : (cw + 1) & ~1u);
 					else
-						fwrite(l, 1, cw, out);
+						fwrite(l, 1, i < ch ? cw : (cw + 1) & ~1u, out);
 				}
 				if (sums)
 					md5_end(&m, out);
 			}
 			frames++;
 		}
-		if (!last && (st & 7) == 2)
+		if (!last && (st & 7) == 2) {
 			pos = from;		/* only shown, not decoded: once more */
+		} else if (!last && (codec == 3 || codec == 8)) {
+			/* like the driver: a second picture in the same buffer */
+			offset += R(0xf664);
+			if (offset + 4 < size)
+				pos = from;
+			else
+				offset = 0;
+		}
 		if (last && ((st & 7) == 3 || r == 9 || (st & 7) == 0))
 			done = 1;
+		if (done && changing) {
+			done = changing = 0;
+			shown = 0;
+			goto restart;
+		}
 	}
+	if (getenv("DUMPREGS"))		/* the state of the decoder core after the last picture */
+		for (a = 0x1000; a < 0xb100; a += 4)
+			if ((a >> 12) != 3 && (a >> 12) != 7 && (a < 0x3000 || a >= 0x5000))
+				fprintf(stderr, "R %x %x\n", a, R(a));
+	if (getenv("DUMPMEM")) {	/* the work memory */
+		FILE *m = fopen(getenv("DUMPMEM"), "wb");
+
+		fwrite(buf + SCRATCH, 1, SCRATCH_MAX, m);
+		fclose(m);
+	}
+	ROOM(1);
+	if (getenv("TIME"))
+		fprintf(stderr, "TIME %.2f ms per command, longest %.2f, %u commands\n", spent / runs, longest, runs);
 	fprintf(stderr, "%u pictures\n", frames);
 	goto end;
 fail:

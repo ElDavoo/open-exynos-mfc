@@ -19,11 +19,12 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/pm_wakeup.h>
 #include <linux/poll.h>
 #include <linux/sizes.h>
 #include <linux/uaccess.h>
 
-#define BUF_SIZE	SZ_64M
+#define BUF_SIZE	SZ_128M
 #define REG_SIZE	SZ_64K
 #define LAB_BASE	_IOR('M', 0, u32)
 #define RISC2HOST_INT	0x003c
@@ -32,6 +33,15 @@
 #define MFC_RESET	0x1070
 #define BUS_RESET	0x7110
 #define LAB_IOVA	0x1000000	/* where the Linux driver has the firmware as well */
+
+/*
+ * An access outside of the buffer stops the codec in the middle of a transfer,
+ * and the next access to its registers hangs the whole chip. So everything
+ * else is mapped to one spare megabyte. guard=0 for the last test: then such
+ * an access shows as a fault, as with the real driver.
+ */
+static bool guard = true;
+module_param(guard, bool, 0444);
 
 struct lab {
 	struct device *dev;
@@ -42,11 +52,13 @@ struct lab {
 	void *buf;
 	dma_addr_t dma;
 	struct iommu_domain *domain;
+	struct page *spare;
 	unsigned int faults;
 	wait_queue_head_t wq;
 	atomic_t irqs;
 	u32 cmd;
 	atomic_t users;
+	struct wakeup_source *awake;	/* sleep cuts the power, and with it the setup */
 };
 
 /*
@@ -80,12 +92,26 @@ static int lab_own_domain(struct lab *l)
 		if (ret)
 			goto err;
 	}
+	if (guard) {
+		u64 at;
+
+		l->spare = alloc_pages(GFP_KERNEL | __GFP_ZERO, get_order(SZ_1M));
+		ret = l->spare ? 0 : -ENOMEM;
+		for (at = 0; !ret && at < 0xfff00000ULL; at += SZ_1M)
+			if (at < LAB_IOVA || at >= LAB_IOVA + BUF_SIZE)
+				ret = iommu_map(l->domain, at, page_to_phys(l->spare), SZ_1M,
+						IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
+		if (ret)
+			goto err;
+	}
 	iommu_set_fault_handler(l->domain, lab_fault, l);
 	ret = iommu_attach_device(l->domain, l->dev);
 	if (!ret)
 		return 0;
 err:
 	iommu_domain_free(l->domain);
+	if (l->spare)
+		__free_pages(l->spare, get_order(SZ_1M));
 	return ret;
 }
 
@@ -107,6 +133,7 @@ static int lab_open(struct inode *inode, struct file *file)
 
 	if (atomic_cmpxchg(&l->users, 0, 1))
 		return -EBUSY;
+	__pm_stay_awake(l->awake);
 	atomic_set(&l->irqs, 0);
 	l->faults = 0;
 	return 0;
@@ -125,6 +152,7 @@ static int lab_release(struct inode *inode, struct file *file)
 	writel(0x1fff, l->regs + MFC_RESET);
 	writel(0, l->regs + MFC_RESET);
 	readl(l->regs + MFC_RESET);
+	__pm_relax(l->awake);
 	atomic_set(&l->users, 0);
 	return 0;
 }
@@ -228,12 +256,14 @@ static int lab_probe(struct platform_device *pdev)
 	ret = lab_own_domain(l);
 	if (ret)
 		return dev_err_probe(dev, ret, "no own IOMMU domain\n");
+	l->awake = wakeup_source_register(dev, "mfclab");
 	l->misc.minor = MISC_DYNAMIC_MINOR;
 	l->misc.name = "mfclab";
 	l->misc.fops = &lab_fops;
 	l->misc.parent = dev;
 	ret = misc_register(&l->misc);
 	if (ret) {
+		wakeup_source_unregister(l->awake);
 		iommu_detach_device(l->domain, dev);
 		iommu_domain_free(l->domain);
 		return ret;
@@ -247,8 +277,11 @@ static void lab_remove(struct platform_device *pdev)
 	struct lab *l = platform_get_drvdata(pdev);
 
 	misc_deregister(&l->misc);
+	wakeup_source_unregister(l->awake);
 	iommu_detach_device(l->domain, l->dev);
 	iommu_domain_free(l->domain);
+	if (l->spare)
+		__free_pages(l->spare, get_order(SZ_1M));
 	clk_disable_unprepare(l->clk);
 	pm_runtime_put_sync(l->dev);
 }

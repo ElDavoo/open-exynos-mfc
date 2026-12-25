@@ -1,4 +1,3 @@
 #!/usr/bin/env bash
-# builds mfclab.ko against the kernel build directory of the ROM's configuration
-D=$(dirname "$(realpath "$0")"); R=$(realpath $D/../../..); cd $R
-nix-shell tools/kshell.nix --run "make -C src/linux-wwan O=$R/kout/wwan M=$D ARCH=arm64 LLVM=1 HOSTCC=gcc LOCALVERSION=+ KBUILD_MODPOST_WARN=1 modules" 2>&1 | grep -v 'WARNING: modpost.*undefined' | tail -8; ls -l $D/*.ko
+# usage: KDIR=/path/to/kernel/build lab/build.sh   - builds mfclab.ko against the build directory of the device's kernel
+make -C "${KDIR:?set KDIR to the build directory of the kernel}" M="$(dirname "$(realpath "$0")")" ARCH=arm64 LLVM=1 modules

@@ -7,7 +7,7 @@ case $1 in
 load) adb shell "su -c 'mkdir -p $T; chown shell $T; dmesg -c >/dev/null; rmmod s5p_mfc 2>/dev/null; rmmod mfclab 2>/dev/null'"; adb push lab/mfclab.ko out/mfctool streams/*.au $T/ 2>&1 | tail -1; adb shell "su -c 'insmod $T/mfclab.ko; dmesg | tail -3; ls -lZ /dev/mfclab'";;
 unload) adb shell "su -c 'rmmod mfclab; insmod /vendor_dlkm/lib/modules/s5p-mfc.ko; dmesg | grep registered | tail -2'";;
 run) F=$2; S=$3; shift 3; adb push $F $T/fw.bin >/dev/null 2>&1
- adb shell "su -c 'cd $T; timeout 60 ./mfctool $* fw.bin 0 $S.au out.nv12; chmod 644 out.nv12 trace.bin 2>/dev/null'" 2>&1; adb pull $T/out.nv12 out/$S.nv12 >/dev/null 2>&1; case "$*" in *-t*) adb pull $T/trace.bin out/trace-$S.bin 2>&1 | tail -1;; esac
- case $S in intra|base) z=320x240;; base-ref|slices) z=352x288;; main) z=640x360;; high) z=1280x720;; high1080) z=1920x1080;; inter) z=720x576;; esac
+ timeout 90  adb shell "su -c 'cd $T; timeout 60 ./mfctool $* fw.bin ${CODEC:-0} $S.au out.nv12; chmod 644 out.nv12 trace.bin 2>/dev/null'" 2>&1; timeout 60 adb pull $T/out.nv12 out/$S.nv12 >/dev/null 2>&1; case "$*" in *-t*) adb pull $T/trace.bin out/trace-$S.bin 2>&1 | tail -1;; esac
+ case $S in intra|base|hintra|hbase|v8base) z=320x240;; base-ref|slices|m4simple|h263base) z=352x288;; main|hmain|v8parts|m4adv) z=640x360;; high|hfull) z=1280x720;; high1080) z=1920x1080;; inter) z=720x576;; esac
  python3 -I lab/compare.py streams/$S.nv12 out/$S.nv12 $z;;
 esac
