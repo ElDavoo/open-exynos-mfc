@@ -398,15 +398,23 @@ Found with `lab/enctest.py`; ours does not have them unless noted.
 
 ### Faults of the Linux driver
 
-- `V4L2_CID_MPEG_VIDEO_H264_PROFILE`: it passes on 0 for main, 1 for high and 2 for baseline. The firmware (the vendor's too) means 0 baseline, 1 main, 2 high, 3 constrained baseline. So an application gets another profile than it asked for. The fix belongs into the driver.
-- VP8: when the picture rate is set, `s5p_mfc_set_enc_params_vp8()` writes the rate into 0xf798 as well, and the bit for rate control is lost. With the vendor's firmware all pictures have the finest quantiser (5 Mbit/s instead of 0.5). Ours takes a bit rate above 1 as "on".
-- HEVC: the picture rate comes only from `HEVC_FRAME_RATE_RESOLUTION`, not from `VIDIOC_S_PARM`. Android does not set it, so the driver says one picture per second, and the rate is about ten times too high. Ours takes 1/1 as 30.
-- Answer 15 (one slice of several) is handled as if the picture were done; see above. With the vendor's firmware a stream with slices is broken.
-- Flush while encoding: `s5p_mfc_wait_for_done_ctx` sometimes waits for an interrupt that has already come, and then nothing comes any more (9 of 24 tries with the vendor's firmware, 11 of 24 with ours).
-- Going on after a drain (`V4L2_ENC_CMD_STOP`, then `START`): one buffer is refused with ours; with the vendor's firmware nothing comes any more.
-- Sleep while encoding: the codec did not answer after waking up, and then the kernel panicked in `s5p_mfc_release` -> `s5p_mfc_reset` (register access without clock). Tried once, with our firmware; not compared with the vendor's. With no codec in use, a short sleep (`s2idle`, tried once) does no harm: H.264 and HEVC encoding and H.264 decoding work afterwards.
+They happen with any firmware. Corrections: [branch `s5p-mfc-fixes`](https://github.com/ElDavoo/linux-exynos7870/commits/s5p-mfc-fixes), [pull request](https://github.com/alessandro-fontana/linux-exynos7870/pull/5), tested as a module for kernel 7.3.8 with the vendor's firmware and ours. `lab/driver.sh` shows the first four.
 
-The profile numbers and the faults of VP8 and HEVC are in mainline Linux too (`drivers/media/platform/samsung/s5p-mfc`).
+| Fault | with the vendor's firmware | corrected |
+|---|---|---|
+| `V4L2_CID_MPEG_VIDEO_H264_PROFILE`: the driver passes on the numbers of MFC v5 (main 0, high 1, baseline 2). This core counts baseline 0, main 1, high 2, constrained baseline 3 | asked for baseline: high; main: baseline; high: main | the wanted one |
+| VP8: `s5p_mfc_set_enc_params_vp8()` writes the picture rate into 0xf798, too, and the bit for rate control is lost. Ours takes a bit rate above 1 as "on" | 5700 kbit/s instead of 500 | 500 |
+| HEVC: the picture rate comes only from `HEVC_FRAME_RATE_RESOLUTION`, not from `VIDIOC_S_PARM`. Android does not set it, so the driver says one picture per second. Ours takes 1/1 as 30 | 6200 kbit/s instead of 400 | 399 |
+| Flush while encoding: the interrupt handler starts the same context again, which clears the mark that the waiting task looks for | hangs, 15 of 30 | 0 of 30 |
+| Going on after a drain (`V4L2_ENC_CMD_STOP`, then `START`): the firmware has finished the sequence and answers with error 13. The driver has to open a new instance | nothing comes any more | goes on with headers and a key picture |
+| Decoder: after a drain all free buffers come back as "the last one". Also corrected in mainline Linux 7.5 | a video cannot be played again after its end | works, same pictures |
+| Sleep while the codec works: only one of the interrupt paths tells the waiting suspend that the hardware is free, the others start the next job; waiting jobs are not started after waking up; and `MFC_CLOCK_OFF` is not cleared then. Tried with both firmwares | 1 of 6 tries good (`command:12 timed out`, `failed to resume: error -5`), then the kernel crashed | 6 of 6, also with ours |
+| Answer 15 (one slice of several) is handled as if the picture were done; see above. Not corrected; ours never sends it | a stream with slices is broken | - |
+
+The numbers of the profiles, the faults of VP8 and HEVC, the flush and the drain of the encoder are in mainline Linux as well (December 2026).
+
+
+Not from the driver: if Android freezes the programs in the middle of a video, now and then one picture is lost (the data never reaches the driver). It also happens with `echo freezer > /sys/power/pm_test`, when no driver sleeps at all. `lab/sleepdrv.sh` tries all of this.
 
 ## Tests
 

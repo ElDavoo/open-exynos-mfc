@@ -4,7 +4,8 @@
  * picture, for the test of the whole path: extractor, codec service, Linux
  * driver, firmware. Several files are decoded at the same time.
  *
- * usage: ndkdec [-s] COMPONENT FILE... [-- COMPONENT FILE...]   -s: seek once in the middle
+ * usage: ndkdec [-s] [-l N] COMPONENT FILE... [-- COMPONENT FILE...]
+ *   -s: seek once in the middle, -l N: N times from the beginning again after the end
  * writes FILE.sums: one line per picture
  */
 #include <dlfcn.h>
@@ -20,7 +21,7 @@
 #include <unistd.h>
 
 struct job { const char *component, *file; int pictures, err; double ms; pthread_t t; };
-static int seek;
+static int seek, loops;
 
 static uint64_t sum(uint64_t h, const uint8_t *p, size_t n)
 {
@@ -32,7 +33,7 @@ static uint64_t sum(uint64_t h, const uint8_t *p, size_t n)
 static void *decode(void *arg)
 {
 	struct job *j = arg;
-	int fd = open(j->file, O_RDONLY), in_done = 0, idle = 0, sought = !seek;
+	int fd = open(j->file, O_RDONLY), in_done = 0, idle = 0, sought = !seek, again;
 	char name[512];
 	struct stat st;
 	struct timespec a, b;
@@ -63,6 +64,7 @@ static void *decode(void *arg)
 	snprintf(name, sizeof(name), "%s.sums", j->file);
 	o = fopen(name, "w");
 	clock_gettime(CLOCK_MONOTONIC, &a);
+	again = loops;
 	while (idle < 100) {
 		AMediaCodecBufferInfo i;
 		ssize_t n;
@@ -98,7 +100,12 @@ static void *decode(void *arg)
 				j->pictures++;
 			}
 			AMediaCodec_releaseOutputBuffer(c, n, false);
-			if (i.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
+			if (i.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM && again-- > 0) {
+				AMediaCodec_flush(c);
+				AMediaExtractor_seekTo(x, 0, AMEDIAEXTRACTOR_SEEK_PREVIOUS_SYNC);
+				in_done = 0;
+				fprintf(o, "again\n");
+			} else if (i.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
 				j->err = 0;
 				break;
 			}
@@ -146,6 +153,8 @@ int main(int c, char **v)
 	for (i = 1; i < c && n < 32; i++) {
 		if (!strcmp(v[i], "-s"))
 			seek = 1;
+		else if (!strcmp(v[i], "-l") && i + 1 < c)
+			loops = atoi(v[++i]);
 		else if (!strcmp(v[i], "--"))
 			component = NULL;
 		else if (!component)

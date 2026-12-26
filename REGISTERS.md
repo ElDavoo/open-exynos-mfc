@@ -650,8 +650,7 @@ Of the hardware:
 
 Of the Linux driver `s5p-mfc` (they happen with any firmware):
 
-- After a suspend with an open decoder the codec may not start again: `command:12 timed out`, "Failed to reset MFCV8".
-- After an aborted suspend, a kernel panic (SError) in `s5p_mfc_release` -> `s5p_mfc_reset`.
+- After sleep `MFC_CLOCK_OFF` has to be set to 0 again behind `RISC_ON`, as at the first start; without it the codec may not answer (`command:12 timed out`, "Failed to reset MFCV8"), and a later reset ends in a kernel panic (SError in `s5p_mfc_release` -> `s5p_mfc_reset`). Corrected, see [ENCODER.md](ENCODER.md#faults-of-the-linux-driver).
 
 ## Not known yet
 

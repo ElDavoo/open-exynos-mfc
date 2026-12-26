@@ -6,7 +6,7 @@ It is meant for mainline Linux, postmarketOS, LineageOS and anyone who wants to 
 
 ## State
 
-**All decoders and all encoders of the chip work: H.264, HEVC, VP8, MPEG-4 and H.263, with the unchanged Linux driver.** One fault is open: if the device goes to sleep while it is encoding, the kernel can panic (see [known limits](#results)).
+**All decoders and all encoders of the chip work: H.264, HEVC, VP8, MPEG-4 and H.263, with the unchanged Linux driver.** The driver has some faults of its own, with any firmware; corrections are in [this list](ENCODER.md#faults-of-the-linux-driver).
 
 | Format | Decoder | Encoder |
 |---|---|---|
@@ -59,9 +59,7 @@ The chip has no B pictures, only one reference picture and no intra refresh. All
 
 Known limits:
 
-- **Sleep while encoding:** the codec did not answer after waking up, and then the kernel panicked in `s5p_mfc_release`. Tried once, and not compared with the vendor's firmware yet. Sleep with an idle codec does no harm.
-- Stopping an encoder in the middle ("flush") fails in about half of the cases, with the vendor's firmware as well: a race in the Linux driver.
-
+- With the unchanged driver of Linux 7.3 to 7.5, sleep while the codec works can stop it or crash the kernel, stopping an encoder in the middle ("flush") fails in about half of the cases, and before 7.5 a video cannot be played again after its end. All of that happens with the vendor's firmware as well and is [corrected in the driver](ENCODER.md#faults-of-the-linux-driver).
 - No 10 bit video, no 4:2:2 or 4:4:4.
 - MPEG-4 direct mode in B pictures with several video packets gives wrong blocks. The vendor's firmware does the same: it is the hardware.
 - MPEG-4 global motion with two or three warping points is approximated by moving the whole picture.
