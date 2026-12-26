@@ -11,6 +11,11 @@ typedef signed char s8;
 typedef short s16;
 typedef int s32;
 
+/* so often we look whether the hardware has finished before we give up */
+#ifndef WAIT
+#define WAIT 4000000
+#endif
+
 #ifdef SIM
 u32 sim_read(u32 reg);
 void sim_write(u32 reg, u32 val);
@@ -20,6 +25,8 @@ void sim_write(u32 reg, u32 val);
 #define RD(reg)		REG(reg)
 #define WR(reg, val)	(REG(reg) = (val))
 #endif
+
+static inline u32 at_most(u32 most, u32 v) { return v < most ? v : most; }	/* a value from the stream, which can be anything */
 
 /* ---- the bit reader: reading these registers takes bits from the stream ---- */
 static inline u32 u(u32 n) { return RD(0x3200 + 4 * n); }	/* 1 to 32 bits */

@@ -66,6 +66,17 @@ Known limits:
 - VP8 with a sign bias on the golden frame is untested.
 - Little is done to hide transmission errors.
 
+## Security
+
+A video can come from anybody, and the headers of all formats are taken apart by this firmware. `sim/fuzz.sh` runs the decoders on a PC, with the simulation instead of the hardware and with address and undefined behaviour checks, and feeds them damaged versions of 357 conformance videos. On 26 December 2026 that and reading the code found these faults, now corrected:
+
+- counts taken from the stream without a limit (H.264 HRD parameters, HEVC entry points and slice header extension): a small file could keep the codec busy for minutes
+- an endless loop if all reference pictures of an HEVC slice are missing
+- numbers used without a check: collocated reference and slice address (HEVC, read far outside of a table), shift values of weighted prediction, 256 references that became 0, tile sizes beyond the picture
+- a dependent HEVC slice behind a damaged one, and new parameter sets in the middle of a picture
+
+After that 348,000 inputs found nothing more, and the simulation gives the same register writes as before for 401 conformance videos. On the tablet the corrected firmware still decodes H.264 178 of 178, HEVC 140 of 143 (the three above) and VP8 25 of 25 test videos like FFmpeg, and the 47 for MPEG-4 and H.263 exactly like the version before. The codec only reaches the memory that the driver maps for it (IOMMU). Not covered: the encoders, whose input comes from the driver.
+
 ## Build
 
 You need clang, lld and llvm-objcopy, for example from the Android NDK:
@@ -117,7 +128,7 @@ It was found out in two ways: own programs running on the chip, and recordings o
 | Directory | Contents |
 |---|---|
 | `fw/` | the firmware |
-| `sim/` | runs the same code on a PC and compares its register writes with a recording |
+| `sim/` | runs the same code on a PC and compares its register writes with a recording; `sim/fuzz.sh`: random input |
 | `lab/` | a kernel module and programs to test firmware without the video driver |
 | `trace/` | records the register accesses of a firmware |
 | `conf/`, `conform.sh` | the conformance tests |

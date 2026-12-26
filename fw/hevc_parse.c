@@ -125,7 +125,7 @@ static int ref_set(struct rps *r, const struct rps *all, u32 idx, u32 n)
 		u32 a = ue(), b = ue();
 		s32 d = 0;
 
-		if (a + b > HEVC_REFS)
+		if (a > HEVC_REFS || b > HEVC_REFS - a)
 			return -1;
 		o.neg = a;
 		o.pos = b;
@@ -291,6 +291,11 @@ int hevc_sps(void)
 	}
 	n.tmvp = u(1);
 	n.strong = u(1);
+	/* 7.4.3.2.1 and A.4: anything else is damaged, and further on it would be used for shifts and addresses */
+	if (n.log2_poc_lsb > 16 || n.ctb < 4 || n.ctb > 6 || n.min_cb > n.ctb || n.max_tb > 5 || n.min_tb > n.max_tb || n.dpb > 16 ||
+	    !n.w || !n.h || n.w > 16888 || n.h > 16888 || (u32)n.w * n.h > 35651584 || n.crop[0] >= n.w || n.crop[1] >= n.w - n.crop[0] ||
+	    n.crop[2] >= n.h || n.crop[3] >= n.h - n.crop[2])
+		return -1;
 	n.valid = 1;
 	copy(&hsps[id], &n, sizeof(n));
 	return id;
@@ -373,9 +378,9 @@ static void weights(struct hslice *s, const struct hsps *q)
 {
 	u32 l, i, c;
 
-	s->wlog2[0] = ue();
+	s->wlog2[0] = at_most(7, ue());			/* more is not allowed */
 	if (q->chroma)
-		s->wlog2[1] = s->wlog2[0] + se();
+		s->wlog2[1] = at_most(7, (u32)(s->wlog2[0] + se()));
 	for (l = 0; l < (s->type ? 1 : 2); l++) {
 		u8 y[16], uv[16];
 
@@ -427,9 +432,14 @@ int hevc_slice(struct hslice *s, u32 nal, u32 tid)
 			dep = u(1);
 		i = log2up(w * h);
 		addr = i ? u(i) : 0;
+		if (addr >= w * h)
+			return -1;
 	}
+	if (dep && !s->whole)
+		return -1;
 	if (!dep)
 		zero(s, sizeof(*s));
+	s->whole = 0;
 	s->first = first;
 	s->no_output = no_out;
 	s->pps = id;
@@ -496,8 +506,8 @@ int hevc_slice(struct hslice *s, u32 nal, u32 tid)
 				if (s->type == 0)
 					s->nref[1] = ue() + 1;
 			}
-			if (s->nref[0] > 16 || s->nref[1] > 16)
-				return -1;
+			if (s->nref[0] > 16 || s->nref[1] > 16 || !s->nref[0] || (s->type == 0 && !s->nref[1]))
+				return -1;		/* 0: was 256 */
 			if (p->mod_present && s->total > 1) {
 				u32 l, n = log2up(s->total);
 
@@ -516,6 +526,8 @@ int hevc_slice(struct hslice *s, u32 nal, u32 tid)
 					s->col_l0 = u(1);
 				if (s->nref[!s->col_l0] > 1)
 					s->col_ref = ue();
+				if (s->col_ref >= s->nref[!s->col_l0])
+					return -1;
 			}
 			if ((p->weighted && s->type == 1) || (p->bipred && s->type == 0))
 				weights(s, q);
@@ -546,19 +558,25 @@ int hevc_slice(struct hslice *s, u32 nal, u32 tid)
 	if (p->tiles || p->wpp) {
 		s->entries = ue();
 		if (s->entries) {
-			u32 n = ue() + 1;
+			u32 n = ue();
 
+			/* 7.4.7.1: at most one for each tile and row of blocks, 1 to 32 bits */
+			if (s->entries > 22 * 270 || n > 31)
+				return -1;
 			for (i = 0; i < s->entries; i++)
-				u(n);
+				u(n + 1);
 		}
 	}
 	if (p->extension) {
 		u32 n = ue();
 
+		if (n > 256)
+			return -1;
 		for (i = 0; i < n; i++)
 			u(8);
 	}
 	/* byte_alignment(): the decoder goes on at the next whole byte, so the 1 has to be taken */
 	u(1);
+	s->whole = 1;
 	return 0;
 }

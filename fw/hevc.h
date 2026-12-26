@@ -40,6 +40,7 @@ struct hpps {
 struct hweight { s16 w, o; };
 struct hslice {
 	u8 nal, tid, first, no_output, pps, dependent, type;	/* type: 0 B, 1 P, 2 I */
+	u8 whole;				/* read to its end, and in use: a dependent slice can follow */
 	u8 output, idx, tmvp, sao_y, sao_c, nref[2], mod[2], mvd_zero, cabac_init, col_l0, col_ref;
 	u8 merge, db_override, db_off, across, n_lt, total, rps_bits;
 	s8 qp, cb, cr, beta, tc;

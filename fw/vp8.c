@@ -36,7 +36,7 @@ static int shown;
 
 static u32 wait_for(u32 reg)
 {
-	u32 v, n = 4000000;
+	u32 v, n = WAIT;
 
 	do
 		v = RD(reg);

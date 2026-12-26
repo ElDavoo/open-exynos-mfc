@@ -72,7 +72,9 @@ void core_clear(u32 format, u32 encode)
  * Damaged data can stop the core for good: it waits for bits that never come. Each wait
  * has its own limit; after CORE_STALL the core needs a reset.
  */
+#ifndef CORE_WAIT
 #define CORE_WAIT	5000000			/* a third of a second (measured); the largest pictures need less than 0.1 */
+#endif
 int core_finish(u32 tiles)
 {
 	u32 st = 0, n = CORE_WAIT, tile = 0;
@@ -108,7 +110,7 @@ int core_run(u32 tiles)
 }
 int core_next_tile(u32 tiles)
 {
-	u32 n = 4000000;
+	u32 n = WAIT;
 
 	WR(0x1144, 0);
 	WR(CORE_STATUS, 0);

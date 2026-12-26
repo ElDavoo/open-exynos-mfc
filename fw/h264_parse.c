@@ -76,17 +76,17 @@ static void flat(u8 list4[6][16], u8 list8[2][64])
 	u32 i;
 
 	for (i = 0; i < 96; i++)
-		list4[0][i] = flat16;
+		list4[i / 16][i % 16] = flat16;
 	for (i = 0; i < 128; i++)
-		list8[0][i] = flat16;
+		list8[i / 64][i % 64] = flat16;
 }
 
 static void hrd(void)
 {
-	u32 n = ue() + 1;
+	u32 n = ue();
 
 	u(8);
-	while (n--) {
+	for (n = n < 32 ? n + 1 : 32; n--;) {	/* the standard ends at 31; damaged streams do not */
 		ue();
 		ue();
 		u(1);
@@ -196,7 +196,7 @@ int parse_sps(void)
 	if (u(1))
 		vui(&n);
 	if (n.chroma_format > 1 || n.num_refs > 16 || n.mb_w > 256 || n.mb_h > 256 || n.log2_frame_num > 16 ||
-	    n.log2_poc_lsb > 16)
+	    n.log2_poc_lsb > 16 || n.poc_type > 2 || n.crop[0] + n.crop[1] >= 16 * n.mb_w || n.crop[2] + n.crop[3] >= 16 * n.mb_h)
 		return -1;
 	n.valid = 1;
 	copy((u8 *)&sps[id], (u8 *)&n, sizeof(n));
@@ -254,8 +254,8 @@ static void weights(struct slice *s, u32 chroma)
 {
 	u32 l, i, c;
 
-	s->wlog2[0] = ue();
-	s->wlog2[1] = chroma ? ue() : 0;
+	s->wlog2[0] = at_most(7, ue());			/* more is not allowed */
+	s->wlog2[1] = chroma ? at_most(7, ue()) : 0;
 	for (l = 0; l < (s->type == 1 ? 2u : 1u); l++)
 		for (i = 0; i < s->nref[l]; i++) {
 			struct weight *w = s->w[l][i];
@@ -321,8 +321,8 @@ int parse_slice(struct slice *s, int nal)
 		if (s->type == 1)
 			s->nref[1] = ue() + 1;
 	}
-	if (s->nref[0] > 32 || s->nref[1] > 32)
-		return -1;
+	if (s->nref[0] > 32 || s->nref[1] > 32 || (s->type != 2 && !s->nref[0]) || (s->type == 1 && !s->nref[1]))
+		return -1;			/* 0: was 256 */
 	for (l = 0; l < 2; l++) {
 		s->mod_n[l] = 0;
 		if (s->type == 2 || (l && s->type != 1) || !u(1))

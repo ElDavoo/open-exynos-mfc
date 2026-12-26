@@ -200,9 +200,9 @@ static void ref_lists(const struct hslice *s)
 		n = 0;
 		if (!s->nref[l])
 			continue;
-		if (!s->total)
+		if (!s->total || !(n_before + n_after + n_lterm))	/* none, or all of them are missing */
 			t[n++] = instead(cur->poc);
-		while (n < 16 && s->total) {
+		while (n < 16 && n_before + n_after + n_lterm && s->total) {
 			for (i = 0; i < (l ? n_after : n_before) && n < 48; i++)
 				t[n++] = l ? after[i] : before[i];
 			for (i = 0; i < (l ? n_before : n_after) && n < 48; i++)
@@ -400,11 +400,11 @@ static void tile_limits(const struct hpps *p)
 	tile_col[0] = tile_row[0] = 0;
 	for (i = 0, a = 0; i < p->cols; i++) {
 		b = p->uniform ? divide((i + 1) * w_ctb, p->cols) : i + 1 < p->cols ? a + p->col[i] : w_ctb;
-		tile_col[i + 1] = a = b;
+		tile_col[i + 1] = a = b < w_ctb ? b : w_ctb;
 	}
 	for (i = 0, a = 0; i < p->rows; i++) {
 		b = p->uniform ? divide((i + 1) * h_ctb, p->rows) : i + 1 < p->rows ? a + p->row[i] : h_ctb;
-		tile_row[i + 1] = a = b;
+		tile_row[i + 1] = a = b < h_ctb ? b : h_ctb;
 	}
 }
 static void tile_registers(void)
@@ -803,9 +803,11 @@ int hevc_frame(int last)
 	open_input();
 	while ((nal = next_unit(&tid)) >= 0) {
 		if (nal == 33) {
-			hevc_sps();
+			if (!cur)			/* never in the middle of a picture */
+				hevc_sps();
 		} else if (nal == 34) {
-			hevc_pps();
+			if (!cur)
+				hevc_pps();
 		} else if (nal == 36 || nal == 37) {
 			eos = 1;
 		} else if (nal < 32) {
@@ -831,8 +833,10 @@ int hevc_frame(int last)
 					return 0;
 				}
 			}
-			if (skip || !cur)
+			if (skip || !cur || &hsps[hpps[sl.pps].sps] != asps) {	/* all slices of a picture have the same SPS */
+				sl.whole = 0;
 				continue;
+			}
 			apps = &hpps[sl.pps];
 			if (!sl.dependent)
 				ref_lists(&sl);

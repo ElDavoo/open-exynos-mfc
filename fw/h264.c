@@ -744,7 +744,7 @@ static void direct(const struct slice *s, s32 now)
 
 	/* references of the co-located picture, as numbered when it was decoded, in our list */
 	for (k = 0; k < 34; k++) {
-		u32 field = s->structure != FRAME, id = col->store[k >> field];
+		u32 field = s->structure != FRAME, id = k >> field < 32 ? col->store[k >> field] : 0;
 
 		for (i = 0; i < s->nref[0]; i++)
 			if (id && list[0][i].p->id == id && (!field || list[0][i].fields == (k & 1 ? BOTTOM : TOP)))
@@ -1215,7 +1215,8 @@ int h264_frame(int last)
 		u32 t = nal & 31;
 
 		if (t == 7) {
-			parse_sps();
+			if (!cur)			/* never in the middle of a picture */
+				parse_sps();
 		} else if (t == 8) {
 			parse_pps();
 		} else if (t == 1 || t == 5) {

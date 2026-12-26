@@ -21,7 +21,7 @@
 
 static u32 poll(u32 reg)
 {
-	u32 v, n = 4000000;
+	u32 v, n = WAIT;
 
 	do
 		v = RD(reg);
@@ -95,7 +95,7 @@ static const u16 state[STREAM_STATE] = {
 };
 static void idle(void)
 {
-	u32 n = 4000000;
+	u32 n = WAIT;
 
 	while (RD(0x304c) && --n)
 		;
