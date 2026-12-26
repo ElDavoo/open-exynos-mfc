@@ -6,7 +6,7 @@ Contents: [blocks](#register-blocks), [processor](#control-processor), [host int
 
 ## Register blocks
 
-The registers are 32 bits wide. The host maps 64 KiB of them; the control processor sees them at `0xc0000000`.
+The registers are 32 bits wide. The host maps 64 KiB of them; the control processor sees them at `0xc0000000`. Buffers must not be there, seen from the address in 0x0054: if the firmware itself writes to one (the VP8 encoder writes headers that way), it hits the registers, the block hangs, and the host's next access is an asynchronous SError. All units took buffers anywhere in 1 GiB; the decoders for H.264, HEVC and VP8 also at the top of 4 GiB.
 
 | Block | Use |
 |---|---|

@@ -409,9 +409,12 @@ They happen with any firmware. Corrections: [branch `s5p-mfc-fixes`](https://git
 | Going on after a drain (`V4L2_ENC_CMD_STOP`, then `START`): the firmware has finished the sequence and answers with error 13. The driver has to open a new instance | nothing comes any more | goes on with headers and a key picture |
 | Decoder: after a drain all free buffers come back as "the last one". Also corrected in mainline Linux 7.5 | a video cannot be played again after its end | works, same pictures |
 | Sleep while the codec works: only one of the interrupt paths tells the waiting suspend that the hardware is free, the others start the next job; waiting jobs are not started after waking up; and `MFC_CLOCK_OFF` is not cleared then. Tried with both firmwares | 1 of 6 tries good (`command:12 timed out`, `failed to resume: error -5`), then the kernel crashed | 6 of 6, also with ours |
+| Several videos at once: all instances together get 256 MiB of addresses, less 32 MiB for the firmware. With four videos of up to 1080p one of them stops ("Error getting dmabuf scatterlist") | stops in some runs | 1 GiB: 21 of 21 runs right |
+| `VIDIOC_G_SELECTION` reads the crop from registers that all instances share. Next to an H.264 video of 1920x1080 one of 1280x720 is reported as 1280x712 | wrong | right, all pictures as with one video |
+| The buffer for reading the header again takes 3 MiB of contiguous memory for at most 64 KiB | fails if memory is short | as large as the header |
 | Answer 15 (one slice of several) is handled as if the picture were done; see above. Not corrected; ours never sends it | a stream with slices is broken | - |
 
-The numbers of the profiles, the faults of VP8 and HEVC, the flush and the drain of the encoder are in mainline Linux as well (December 2026).
+The numbers of the profiles, the faults of VP8 and HEVC, the flush and the drain of the encoder, and the crop, are in mainline Linux as well (December 2026).
 
 
 Not from the driver: if Android freezes the programs in the middle of a video, now and then one picture is lost (the data never reaches the driver). It also happens with `echo freezer > /sys/power/pm_test`, when no driver sleeps at all. `lab/sleepdrv.sh` tries all of this.
