@@ -600,7 +600,7 @@ MPEG-4 only:
 | 0x2648, 0x264c | interlaced; top field first (1 if not interlaced) |
 | 0x2650, 0x2658 | global motion compensation |
 | 0x2654 | sprite warping accuracy |
-| 0x265c | motion of the whole picture: x (15 bits) << 16 \| y (15 bits) |
+| 0x265c | motion of the whole picture in half pixels: x (15 bits) << 16 \| y (15 bits). The core reads it again for every macroblock: written during decoding, it takes effect from the block in 0x10b4 on. Our firmware follows a turning or growing picture that way (against one motion for the whole picture: 39.0 to 42.4 dB, and 29.8 to 39.8). Writing the motion of the block one or two further on is worse by 0.2 and 0.3 dB |
 | 0x2668 | bits of a macroblock number |
 
 For both:

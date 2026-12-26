@@ -9,9 +9,7 @@
  */
 #include "hw.h"
 
-#define IRQ_STATUS	0x002c
 #define IRQ_CLEAR	0x0030
-#define IRQ_CORE		0x200
 #define CORE_START	0x1030
 #define CORE_STATUS	0x1038	/* 1: slice done */
 #define CORE_NEXT_TILE	0x1140
@@ -72,9 +70,6 @@ void core_clear(u32 format, u32 encode)
  * Damaged data can stop the core for good: it waits for bits that never come. Each wait
  * has its own limit; after CORE_STALL the core needs a reset.
  */
-#ifndef CORE_WAIT
-#define CORE_WAIT	5000000			/* a third of a second (measured); the largest pictures need less than 0.1 */
-#endif
 int core_finish(u32 tiles)
 {
 	u32 st = 0, n = CORE_WAIT, tile = 0;

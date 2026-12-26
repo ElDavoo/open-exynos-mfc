@@ -35,7 +35,8 @@ Every picture compared with FFmpeg's, unless said otherwise.
 | VP8 test vectors | 17 of 17 official ones, 8 of 8 own ones | |
 | MPEG-4, 22 own videos | no lost pictures | loses some |
 | MPEG-4 B pictures, against FFmpeg | about 70 dB | about 50 dB |
-| MPEG-4 global motion compensation | up to 6 dB better than the vendor's | |
+| MPEG-4 global motion, picture turned (`m_gmcrot`), against FFmpeg | 42.4 dB, worst picture 34.0 | 37.5 dB, 26.7 |
+| The same with all options of Xvid (`m_xasp`) | 24 of 24 pictures, 39.8 dB | 31 pictures instead of 24 |
 
 - The three HEVC videos that fail: `INITQP_B` is 10 bit, `PICSIZE_A` and `PICSIZE_B` are 8440 lines high.
 - MPEG-4: quality is equal to the vendor's or better. MPEG-4 and H.263 do not prescribe the inverse transform to the last bit, so their pictures are not expected to be identical to FFmpeg's.
@@ -65,7 +66,7 @@ Known limits:
 - With the unchanged driver of Linux 7.3 to 7.5, sleep while the codec works can stop it or crash the kernel, stopping an encoder in the middle ("flush") fails in about half of the cases, and before 7.5 a video cannot be played again after its end. All of that happens with the vendor's firmware as well and is [corrected in the driver](ENCODER.md#faults-of-the-linux-driver).
 - No 10 bit video, no 4:2:2 or 4:4:4.
 - MPEG-4 direct mode in B pictures with several video packets gives wrong blocks. The vendor's firmware does the same: it is the hardware.
-- MPEG-4 global motion with two or three warping points is approximated by moving the whole picture.
+- MPEG-4 global motion with two or three warping points (turned or enlarged pictures): the core only moves, it does not turn. The firmware gives it the right motion for each macroblock while it works; within a macroblock small errors remain.
 - Little is done to hide transmission errors.
 
 ## Security

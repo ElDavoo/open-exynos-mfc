@@ -56,6 +56,11 @@ void core_reset(void);
 enum { CORE_H264 = 0, CORE_MPEG4 = 1, CORE_VP8 = 4, CORE_HEVC = 6 };
 void core_clear(u32 format, u32 encode);
 /* starts the decoder and waits: 0 if all went well. tiles: more than one is left in this slice */
+#define IRQ_STATUS	0x002c
+#define IRQ_CORE		0x200
+#ifndef CORE_WAIT
+#define CORE_WAIT	5000000			/* a third of a second (measured); the largest pictures need less than 0.1 */
+#endif
 int core_run(u32 tiles);
 void core_start(void);			/* the same in two steps */
 int core_finish(u32 tiles);

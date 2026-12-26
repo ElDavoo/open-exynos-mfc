@@ -254,6 +254,40 @@ static void trajectory(void)
 		}
 }
 
+/*
+ * 7.8: global motion. The core can only move the picture as a whole. With more than one
+ * point it is turned or enlarged as well, and every place has a motion of its own; point 0
+ * is the corner, 1 and 2 are relative to it, at the right and at the bottom. The core
+ * looks at the register for every macroblock, so we give it the motion of the middle of
+ * the next one while it works. (Samsung's firmware takes the corner for all.)
+ */
+#define MOTION	0x265c
+static s32 motion[2][3];		/* x, y: at the corner, more with each column, with each row; << 12 */
+static s32 part(s32 v, u32 n) { return v < 0 ? -(s32)divide(-(u32)v << 13, n) : (s32)divide((u32)v << 13, n); }
+static void motion_setup(void)
+{
+	u32 k;
+
+	for (k = 0; k < 2; k++) {
+		s32 right = f.points > 1 ? f.traj[1][k] : 0, down = f.points > 2 ? f.traj[2][k] : 0;
+
+		motion[k][0] = f.traj[0][k] * 4096;
+		motion[k][1] = part(right, f.w) * 8;	/* a macroblock has 16 */
+		if (f.points == 2)			/* turned and enlarged by the same in both directions */
+			down = k ? f.traj[1][0] : -f.traj[1][1];
+		motion[k][2] = part(down, f.points == 2 ? f.w : f.h) * 8;
+	}
+}
+static u32 motion_at(u32 x, u32 y)
+{
+	s32 b, d;
+
+	if (f.points < 2)
+		x = y = 0;
+	b = motion[0][0] + motion[0][1] * (s32)x + motion[0][2] * (s32)y + (motion[0][1] + motion[0][2]) / 2;
+	d = motion[1][0] + motion[1][1] * (s32)x + motion[1][2] * (s32)y + (motion[1][1] + motion[1][2]) / 2;
+	return ((u32)((b + 2048) >> 12) & 0x7fff) << 16 | ((u32)((d + 2048) >> 12) & 0x7fff);
+}
 /* 6.2.5: VideoObjectPlane(). 0, 1: not coded, -1: cannot be decoded */
 static int plane(void)
 {
@@ -611,16 +645,8 @@ static void picture_registers(int buf)
 		WR(0x2650, f.sprite == 2);
 		WR(0x2654, f.accuracy);
 		WR(0x2658, f.sprite == 2);
-		/*
-		 * 7.8: the core can only move the picture as a whole. With more points (turned
-		 * or enlarged, Xvid) the motion of the centre is closest: point 0 is the corner,
-		 * 1 and 2 are relative to it. (Samsung's firmware takes the corner.)
-		 */
-		b = 2 * f.traj[0][0] + (f.points > 1 ? f.traj[1][0] : 0) + (f.points > 2 ? f.traj[2][0] : 0);
-		d = 2 * f.traj[0][1] + (f.points > 1 ? f.traj[1][1] : 0) + (f.points > 2 ? f.traj[2][1] : 0);
-		b = (b + (b > 0)) >> 1;
-		d = (d + (d > 0)) >> 1;
-		WR(0x265c, (b & 0x7fff) << 16 | (d & 0x7fff));
+		motion_setup();
+		WR(MOTION, motion_at(w_mb / 2, h_mb / 2));
 		WR(0x2668, bits_for(w_mb * h_mb));
 	}
 
@@ -682,6 +708,23 @@ static void picture_registers(int buf)
 	WR(0x6054, 0);
 	WR(0x6114, 0);
 	WR(0x102c, 1);
+}
+/* the decoder core for a packet, or for the rest of the picture */
+static int run(void)
+{
+	u32 n = CORE_WAIT, at, was = ~0u;
+
+	if (f.sprite != 2 || f.points < 2 || f.type != VOP_S)
+		return core_run(0);
+	core_start();
+	while (!(RD(IRQ_STATUS) & IRQ_CORE) && --n) {
+		at = RD(NEXT_BLOCK);
+		if (at == was)
+			continue;
+		was = at;
+		WR(MOTION, motion_at(at & 0xffff, at >> 16));
+	}
+	return core_finish(0);
 }
 static void packet_registers(void)
 {
@@ -918,7 +961,7 @@ int mpeg4_frame(int last)
 		dump();
 		sim_marker = f.h263 ? 0 : f.resync_off ? 99 : marker_bits();
 #endif
-		r = core_run(0);
+		r = run();
 		if (r)
 			err = ERR_WARNING;
 		if (r == CORE_STALL)
