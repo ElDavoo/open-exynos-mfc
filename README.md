@@ -41,6 +41,9 @@ Every picture compared with FFmpeg's, unless said otherwise.
 - MPEG-4: quality is equal to the vendor's or better. MPEG-4 and H.263 do not prescribe the inverse transform to the last bit, so their pictures are not expected to be identical to FFmpeg's.
 - H.263: annexes D, I, J, K and T behave like the vendor's firmware. Annex F works without overlapped motion compensation. Annex S is refused.
 - A change of the picture size within a video works in H.264, HEVC and VP8.
+- VP8's sign bias, which no encoder and none of the official test videos uses for the golden picture: `lab/vp8bias.py` writes videos with it (all four combinations, vectors from all three reference pictures). 4 of 4, 164 pictures,
+  are identical to those of FFmpeg and libvpx. The vendor's firmware fails in all four, for another reason: if a picture says "golden becomes the last one, alternative becomes golden", it does that one after the other, and the alternative
+  gets the new golden picture instead of the old one.
 - Speed is the same as the vendor's or better: 7.4 to 7.9 ms per picture for 1080p H.264.
 
 In Android 17 with the unchanged `s5p_mfc` driver, through MediaCodec: all five decoders work; the pictures of H.264, HEVC and VP8 are identical to FFmpeg's; seeking works, as do four formats at once, the same format three times at once, and 100 sleep cycles.
@@ -63,7 +66,6 @@ Known limits:
 - No 10 bit video, no 4:2:2 or 4:4:4.
 - MPEG-4 direct mode in B pictures with several video packets gives wrong blocks. The vendor's firmware does the same: it is the hardware.
 - MPEG-4 global motion with two or three warping points is approximated by moving the whole picture.
-- VP8 with a sign bias on the golden frame is untested.
 - Little is done to hide transmission errors.
 
 ## Security
