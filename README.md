@@ -84,6 +84,9 @@ Known limits:
 - No 10 bit video, no 4:2:2 or 4:4:4.
 - MPEG-4 direct mode in B pictures with several video packets gives wrong blocks. The vendor's firmware does the same: it is the hardware.
 - MPEG-4 global motion with two or three warping points (turned or enlarged pictures): the core only moves, it does not turn. The firmware gives it the right motion for each macroblock while it works; within a macroblock small errors remain.
+- **If the codec hangs** (tried with firmware that breaks on purpose): from an endless loop the driver comes back, one video breaks off and the next one plays after about 4 s. If the codec reads an address
+  without a mapping, Linux stops the whole device: `drivers/iommu/exynos-iommu.c` calls `panic("Unrecoverable System MMU Fault!")`, with any firmware. Only the kernel could change that. The firmware must not let it
+  happen, that is what the [fuzzing](#security) is for.
 - MPEG-2 and MPEG-1 work through the Linux driver (`lab/v4l2dec`), but this driver never decodes the buffer from which it took the headers: send the sequence header alone, before the first picture. The media service of LineageOS does not offer MPEG-2, so Android apps cannot use it.
 - DivX 3.11 has no format number in Linux (V4L2) yet, so only `lab/mfctool` can use it. DivX 4 and later are MPEG-4 and work as such.
 
