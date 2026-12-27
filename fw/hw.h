@@ -43,6 +43,7 @@ u32 stream_bits(void);
 void stream_goto(u32 pos);		/* in bits */
 void stream_open_raw(u32 addr, u32 end, u32 size);	/* a stream without start codes */
 void stream_open_mpeg4(u32 addr, u32 end, u32 size);
+void stream_open_mpeg2(u32 addr, u32 end, u32 size);
 void stream_open_h263(u32 addr, u32 end, u32 size);
 int stream_next_picture(void);		/* the same for H.263 */
 void stream_raw(u32 pos, u32 k, u32 n);
@@ -50,12 +51,23 @@ void stream_raw(u32 pos, u32 k, u32 n);
 void stream_save(u32 *to);
 void stream_load_state(const u32 *from);
 
+/* conceal.c */
+struct planes { u32 to[2], from[2], stride[2], height, field; };	/* field: 1 only the top one, 2 the bottom one */
+void conceal_none(void);
+void conceal_add(u32 from, u32 to);
+void conceal(const struct planes *p, u32 size, u32 w, u32 h, u32 (*at)(u32));
+void copy_memory(u32 to, u32 from, u32 n);	/* bytes; it copies a multiple of 16 */
+
 /* pic.c */
 void core_reset(void);
 /* the format, for all blocks */
-enum { CORE_H264 = 0, CORE_MPEG4 = 1, CORE_VP8 = 4, CORE_HEVC = 6 };
+enum { CORE_H264 = 0, CORE_MPEG4 = 1, CORE_MPEG2 = 2, CORE_VP8 = 4, CORE_HEVC = 6 };
 void core_clear(u32 format, u32 encode);
 /* starts the decoder and waits: 0 if all went well. tiles: more than one is left in this slice */
+#define NEXT_BLOCK	0x10b4			/* row << 16 | column of the block that comes next */
+#ifndef CORE_IDLE
+#define CORE_IDLE	150000			/* 20 ms at the same block: it will not go on */
+#endif
 #define IRQ_STATUS	0x002c
 #define IRQ_CORE		0x200
 #ifndef CORE_WAIT
@@ -97,8 +109,15 @@ void vp8_flush(void);
 void vp8_close(void);
 
 /* mpeg4.c */
+int mpeg2_open(void *memory);
+int mpeg2_header(void);
+int mpeg2_buffers(void);
+int mpeg2_frame(int last);
+void mpeg2_flush(void);
+void mpeg2_close(void);
 int mpeg4_open(void *memory);
 int h263_open(void *memory);
+int divx_open(void *memory);
 int mpeg4_header(void);
 int mpeg4_buffers(void);
 int mpeg4_frame(int last);

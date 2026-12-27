@@ -453,9 +453,9 @@ static int wavefront(void)
 	nal_data();
 	r = enc_flush();
 	head = RD(0x301c);
-	enc_copy(e.stream + e.start, e.stream + room, head);
+	copy_memory(e.stream + e.start, e.stream + room, head);
 	head += e.start;
-	enc_copy(e.stream + head, e.stream + room + HEADER_ROOM, total);
+	copy_memory(e.stream + head, e.stream + room + HEADER_ROOM, total);
 	e.bits = 8 * (head + total);
 	return r;
 }

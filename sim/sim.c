@@ -14,7 +14,8 @@
 static const struct { int (*open)(void *), (*header)(void), (*buffers)(void), (*frame)(int); } codecs[] = {
 	{ h264_open, h264_header, h264_buffers, h264_frame }, { hevc_open, hevc_header, hevc_buffers, hevc_frame },
 	{ vp8_open, vp8_header, vp8_buffers, vp8_frame }, { mpeg4_open, mpeg4_header, mpeg4_buffers, mpeg4_frame },
-	{ h263_open, mpeg4_header, mpeg4_buffers, mpeg4_frame },
+	{ h263_open, mpeg4_header, mpeg4_buffers, mpeg4_frame }, { mpeg2_open, mpeg2_header, mpeg2_buffers, mpeg2_frame },
+	{ divx_open, mpeg4_header, mpeg4_buffers, mpeg4_frame },
 }, *codec = codecs;
 
 /* the arithmetic decoder of VP8, RFC 6386 section 7.3 */

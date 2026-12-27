@@ -456,7 +456,7 @@ static int assemble(u32 first)
 		poke(&at, v.size[i], 3);
 	for (i = 0; i < n; at += v.size[i++])
 		if (v.size[i])
-			enc_copy(at, e.scratch + i * v.part, v.size[i]);
+			copy_memory(at, e.scratch + i * v.part, v.size[i]);
 	e.bits = 8 * total;
 	return 0;
 }

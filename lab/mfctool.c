@@ -64,7 +64,7 @@ static void *load(const char *path, size_t *len)
 	fseek(f, 0, SEEK_END);
 	*len = ftell(f);
 	rewind(f);
-	p = malloc(*len + 1);
+	p = calloc(1, *len + 8192 + 512);
 	if (!p || fread(p, 1, *len, f) != *len)
 		die(path);
 	fclose(f);
@@ -118,7 +118,10 @@ static int command(uint32_t cmd)
 static void stream(const uint8_t *data, uint32_t len)
 {
 	memcpy(buf + CPB, data, len);
-	memset(buf + CPB + len, 0, 512);
+	if (getenv("BEHIND_DATA"))			/* old data behind the new, as in a buffer used again: here the next picture */
+		memcpy(buf + CPB + len, data + len + 4, 8192);
+	else
+		memset(buf + CPB + len, 0, 512);
 	__sync_synchronize();
 	R(0xf5d0) = len;
 	R(0xf5b0) = base + CPB;
@@ -221,7 +224,7 @@ int main(int argc, char **argv)
 	size_t fw_len, s_len, pos = 0;
 	uint8_t *fw, *s;
 	FILE *out;
-	int r, opt, codec, done = 0, changing = 0, slept = 0;
+	int commands = 0, r, opt, codec, done = 0, changing = 0, slept = 0;
 	uint32_t offset = 0;
 
 	while ((opt = getopt(argc, argv, "t:n:x:vm")) != -1)
@@ -259,6 +262,7 @@ int main(int argc, char **argv)
 		memset(buf + SCRATCH, strtoul(getenv("FILL"), NULL, 0), SCRATCH_MAX);
 	if (getenv("FILL"))
 		memset(buf + MV, strtoul(getenv("FILL"), NULL, 0), 0x700000);
+	memset(buf + DPB, 0, (extra || trace ? EXTRA : BUF_SIZE) - DPB);	/* no pictures of the last run, that would hide faults */
 	memcpy(buf, fw, fw_len);
 	if (extra) {
 		size_t n;
@@ -303,6 +307,12 @@ restart:
 	R(0xf154) = 0;
 	R(0xf020) = 0;		/* NV12 */
 	R(0xf0c4) = 0;
+	if (getenv("SIZE_HINT")) {	/* for streams without their size, WxH */
+		char *p;
+
+		R(0xf0bc) = strtoul(getenv("SIZE_HINT"), &p, 10);
+		R(0xf0c0) = strtoul(p + 1, NULL, 10);
+	}
 	R(0xf008) = inst;
 	if (command(3) != 3)
 		goto fail;
@@ -403,6 +413,19 @@ restart:
 		shown = 0;
 		R(0xf5c4) = 0;
 		R(0xf5c0) = offset;
+		/* for a test firmware built with -DLAB: registers it writes before each start of the core, "2674=1,2678=0" */
+		R(0xf7f8) = 0;
+		if (getenv("POKE")) {
+			char *p = getenv("POKE");
+
+			for (a = 0; *p && a < 32; a++) {
+				R(0xf700 + 8 * a) = strtoul(p, &p, 16);
+				R(0xf704 + 8 * a) = strtoul(p + 1, &p, 16);
+				if (*p)
+					p++;
+			}
+			R(0xf7f8) = a;
+		}
 		R(0xf008) = inst;
 		r = command(last ? 9 : 5);
 		if (r < 0)
@@ -418,6 +441,13 @@ restart:
 		if (verbose)
 			LOG("display %#x at %#x type %u, decoded %#x at %#x type %u, used %u\n", st, R(0xf60c),
 				R(0xf618), R(0xf644), R(0xf648), R(0xf654), R(0xf664));
+		if (getenv("DUMPAT") && !last && ++commands == atoi(getenv("DUMPAT")))	/* DUMPLIST=1014,a100: these registers after a picture */
+			for (char *p = getenv("DUMPLIST"); p && *p; p += *p == ',')
+				a = strtoul(p, &p, 16), fprintf(stderr, "R %x %x\n", a, R(a));
+		if (getenv("NOTES"))		/* what a test firmware left in unused registers: their number, then pairs */
+			for (a = 0, fprintf(stderr, "notes"); a <= R(0xf800) && a < 120 && (a < R(0xf800) || (fputc('\n', stderr), 0)); a++)
+				fprintf(stderr, " %x:%x", R(0xf804 + 8 * a), R(0xf808 + 8 * a));
+		R(0xf800) = 0;
 		if ((st & 7) == 1 || (st & 7) == 2) {
 			uint32_t y = R(0xf60c) - base, c = R(0xf610) - base;
 

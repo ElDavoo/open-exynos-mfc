@@ -167,20 +167,6 @@ int enc_flush(void)
 	return r;
 }
 
-void enc_copy(u32 to, u32 from, u32 n)
-{
-	until(0x7018, ~0u, 0);
-	WR(0x2f04, 1);
-	WR(0x2f20, 0);
-	WR(0x2f2c, 0);
-	WR(0x2f1c, from);
-	WR(0x2f28, to);
-	WR(0x2f14, (n + 15) & ~15u);
-	WR(0x2f00, 1);
-	until(0x2f08, 1, 1);
-	WR(0x2f08, 0);
-}
-
 /* ---- the core ---- */
 #ifdef LAB
 /* experiments: pairs of register and value from the host; 0x15300: a factor for that table, 256 is 1 */

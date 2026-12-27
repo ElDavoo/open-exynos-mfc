@@ -237,26 +237,35 @@ static struct work work_layout(const struct hsps *q)
 	return m;
 }
 
+/*
+ * A picture can only begin in the first row: further down the core waits for the row above.
+ * To go on in the middle, after lost data, the rest is decoded as a picture of its own that
+ * begins at row "top". (Motion from above that row then takes its first line.)
+ */
+static u32 top;
+/* a block of 64x64 has 256 bytes, one of 16x16 in it 16 */
+static u32 vectors_above(const struct hsps *q) { return (top << q->ctb >> 6) * ((q->w + 63) >> 6) * 256; }
 static void picture_registers(void)
 {
 	const struct hsps *q = asps;
-	u32 i, y = luma[cur->buf], c = chroma[cur->buf], a = 1u << q->ctb;
+	u32 i, a = 1u << q->ctb, down = top << q->ctb, h = q->h - down, rows = h_ctb - top;
+	u32 skip_y = down * stride[0], skip_c = (down >> 1) * stride[1], skip_mv = vectors_above(q), y = luma[cur->buf] + skip_y, c = chroma[cur->buf] + skip_c;
 	struct work m = work_layout(q);
 
 	WR(0x100c, w_ctb);
-	WR(0x1010, h_ctb);
+	WR(0x1010, rows);
 	WR(0x1048, 0);
 
 	WR(0x200c, w_ctb);
-	WR(0x2010, h_ctb);
+	WR(0x2010, rows);
 	WR(0x2090, q->w);
-	WR(0x2094, q->h);
+	WR(0x2094, h);
 	WR(0x2020, scratch);				/* row above */
 	WR(0x2024, 0);
 	WR(0x20b4, scratch + m.left);
 	WR(0x20b8, 0);
-	WR(0x2028, mvs[cur->slot]);			/* motion vectors of this picture */
-	WR(0x202c, mvs[cur->slot]);			/* and of the collocated one: with tiles it is read in an I slice as well */
+	WR(0x2028, mvs[cur->slot] + skip_mv);			/* motion vectors of this picture */
+	WR(0x202c, mvs[cur->slot] + skip_mv);			/* and of the collocated one: with tiles it is read in an I slice as well */
 	WR(0x2030, 0);
 	WR(0x20bc, 8);
 	WR(0x20c0, 8);
@@ -275,7 +284,7 @@ static void picture_registers(void)
 	WR(0x2a74, q->amp);
 
 	WR(0x9030, q->w);
-	WR(0x9034, q->h);
+	WR(0x9034, h);
 	WR(0x9050, 0xffff);
 	WR(0x9054, 0);
 	WR(0x9b40, q->ctb);
@@ -289,9 +298,9 @@ static void picture_registers(void)
 	WR(0xb01c, scratch + m.intra);
 	WR(0xb020, 0);
 	WR(0xb0a0, (q->w + a - 1) & ~(a - 1));
-	WR(0xb0a4, (q->h + a - 1) & ~(a - 1));
+	WR(0xb0a4, (h + a - 1) & ~(a - 1));
 	WR(0xb00c, w_ctb);
-	WR(0xb0a8, h_ctb);
+	WR(0xb0a8, rows);
 	WR(0xb0ac, q->ctb);
 	WR(0xb0b0, q->min_cb);
 	WR(0xb0b4, q->strong);
@@ -305,8 +314,8 @@ static void picture_registers(void)
 		for (k = 0; k < MAX_PICS; k++)
 			if (pics[k].used && pics[k].ref && &pics[k] != cur && pics[k].slot == i)
 				r = &pics[k];
-		WR(0xa100 + 4 * i, r ? luma[r->buf] : y);
-		WR(0xa180 + 4 * i, r ? chroma[r->buf] : c);
+		WR(0xa100 + 4 * i, r ? luma[r->buf] + skip_y : y);
+		WR(0xa180 + 4 * i, r ? chroma[r->buf] + skip_c : c);
 		WR(0xa300 + 4 * i, 0);
 		WR(0xa380 + 4 * i, 0);
 	}
@@ -317,9 +326,9 @@ static void picture_registers(void)
 	WR(0xa0ac, 0);
 
 	WR(0x600c, w_ctb);
-	WR(0x6010, h_ctb);
+	WR(0x6010, rows);
 	WR(0x6100, q->w);
-	WR(0x6104, q->h);
+	WR(0x6104, h);
 	WR(0x6110, q->ctb);
 	WR(0x6050, scratch + m.filter);
 	WR(0x6028, 0);
@@ -426,6 +435,11 @@ static void slice_registers(const struct hslice *s, int first)
 	const struct hpps *p = apps;
 	u32 t = 2 - s->type, l, i, x, y;		/* 0 I, 1 P, 2 B */
 
+	y = divide(s->addr, w_ctb);
+	if (first && y) {
+		top = p->tiles ? 0 : y;
+		picture_registers();
+	}
 	line_memories(p->tiles);
 	WR(0x1014, t);
 	WR(0x2034, s->qp);
@@ -476,7 +490,7 @@ static void slice_registers(const struct hslice *s, int first)
 				if (list[l][i]->poc > cur->poc)
 					low = 0;
 			}
-		WR(0x202c, mvs[col->slot]);
+		WR(0x202c, mvs[col->slot] + vectors_above(q));
 		WR(0x9058, col->slot);
 		WR(0x2a88, lng);			/* long-term references, by slot */
 		WR(0x2a8c, low);
@@ -504,11 +518,77 @@ static void slice_registers(const struct hslice *s, int first)
 	WR(0x7020, 0);
 	WR(0xa000, 0);
 	WR(0x1024, x);
-	WR(0x1028, y);
+	WR(0x1028, y - top);
 	if (first)
 		WR(0x102c, 1);
 	WR(0x2040, 0);
 	WR(0x204c, 0);
+}
+
+/* the number of a block in the order of decoding (6.5.1), and back */
+static u32 number_of(u32 where)
+{
+	u32 x = where & 0xffff, y = where >> 16, i, k, n;
+
+	if (!apps->tiles)
+		return y * w_ctb + x;
+	if (x >= w_ctb || y >= h_ctb)
+		return w_ctb * h_ctb;
+	for (i = 0; x >= tile_col[i + 1]; i++)
+		;
+	for (k = 0; y >= tile_row[k + 1]; k++)
+		;
+	n = tile_row[k] * w_ctb + tile_col[i] * (tile_row[k + 1] - tile_row[k]);
+	return n + (y - tile_row[k]) * (tile_col[i + 1] - tile_col[i]) + x - tile_col[i];
+}
+/* where the slice ended. At the end of a tile the core points to the first block at the right of the tile */
+static u32 end_of(u32 next)
+{
+	u32 x = next & 0xffff, y = next >> 16;
+
+	if (apps->tiles && (x >= tile_col[tile_x + 1] || y >= tile_row[tile_y + 1]))
+		return number_of((tile_row[tile_y + 1] - 1) << 16 | (tile_col[tile_x + 1] - 1)) + 1;
+	return number_of(next);
+}
+static u32 place_of(u32 n)
+{
+	u32 i, k, w, h, y;
+
+	for (k = 0; k + 1 < apps->rows && n >= tile_row[k + 1] * w_ctb; k++)
+		;
+	n -= tile_row[k] * w_ctb;
+	h = tile_row[k + 1] - tile_row[k];
+	for (i = 0; i + 1 < apps->cols && n >= tile_col[i + 1] * h; i++)
+		;
+	n -= tile_col[i] * h;
+	w = tile_col[i + 1] - tile_col[i];
+	y = w ? divide(n, w) : 0;
+	return (tile_row[k] + y) << 16 | (tile_col[i] + n - y * w);
+}
+static u32 expect, began;		/* the block that has to come next, and the first one of the slice before */
+static int last_buf;
+static void arrived(u32 from, u32 to)
+{
+	if (from > expect)
+		conceal_add(expect, from);
+	else if (from < expect && from > began)	/* the slice before went on too far: it was damaged */
+		conceal_add(began, from);
+	began = from;
+	expect = to;
+}
+static void fill_gaps(void)
+{
+	const struct hpic *r = instead(cur->poc);
+	int b = r != cur ? r->buf : last_buf;
+	struct planes p = { { luma[cur->buf], chroma[cur->buf] }, { 0, 0 }, { stride[0], stride[1] }, (asps->h + 15) & ~15u, 0 };
+
+	arrived(w_ctb * h_ctb, 0);
+	if (b >= 0 && b != cur->buf) {
+		p.from[0] = luma[b];
+		p.from[1] = chroma[b];
+		conceal(&p, 1u << asps->ctb, w_ctb, h_ctb, apps->tiles ? place_of : 0);
+	}
+	last_buf = cur->buf;
 }
 
 /* decodes a slice; one with several tiles in as many steps */
@@ -696,6 +776,7 @@ int hevc_buffers(void)
 	for (; i < HEVC_BUFS; i++)
 		mvs[i] = mvs[n_mvs - 1];
 	hevc_flush();
+	last_buf = -1;
 	configured = 1;
 	return 0;
 }
@@ -777,14 +858,18 @@ static int begin(struct hslice *s)
 			pics[i].late++;
 	cur = p;
 	core_clear(CORE_HEVC, 0);
+	top = 0;
 	picture_registers();
 	return 0;
 }
 
+#ifdef CUT
+static u32 cuts;
+#endif
 int hevc_frame(int last)
 {
-	int nal, err = 0, r, first, skip = 0;
-	u32 pos = 0, tid, size = RD(0xf5d0);
+	int nal, err = 0, r, first, again = 0, skip = 0;
+	u32 pos = 0, tid, at, size = RD(0xf5d0);
 	struct hpic *p, *done = 0;
 
 	if (!configured)
@@ -813,10 +898,10 @@ int hevc_frame(int last)
 		} else if (nal < 32) {
 			if (hevc_slice(&sl, nal, tid))
 				continue;
-			first = sl.first;
+			if (sl.first && cur)
+				break;
+			first = !cur && (sl.first || !skip);	/* the real first slice can be lost */
 			if (first) {
-				if (cur)
-					break;
 				r = begin(&sl);
 				skip = r == 1;
 				if (r < 0) {
@@ -840,22 +925,45 @@ int hevc_frame(int last)
 			apps = &hpps[sl.pps];
 			if (!sl.dependent)
 				ref_lists(&sl);
-			slice_registers(&sl, first);
+			slice_registers(&sl, first || again);
+			again = 0;
+			pos = stream_pos();
 #ifdef SIM
 			dump(&sl);
 #endif
+			if (first) {
+				conceal_none();
+				expect = 0;
+			}
+			at = number_of(divide(sl.addr, w_ctb) << 16 | (sl.addr - divide(sl.addr, w_ctb) * w_ctb));
 			r = run();
+			arrived(at, end_of(RD(NEXT_BLOCK) + (top << 16)));
 			if (r)
 				err = ERR_WARNING;
-			/* after a stall all other slices of the picture stall too, also with a reset (tested) */
+#ifdef CUT	/* test: an undamaged video, with a new beginning after every Nth slice */
+			if (!r && !apps->tiles && ++cuts % CUT == 0) {
+				pos = stream_pos();
+				r = CORE_STALL;
+			}
+#endif
 			if (r == CORE_STALL) {
-				pos = size;
-				break;
+				/* go on behind the header, with what comes next. The last two blocks are still on their way and get lost */
+				conceal_add(at > 2 ? at - 2 : 0, expect);
+				core_reset();
+				core_clear(CORE_HEVC, 0);
+				open_input();
+				stream_seek(pos);
+				top = 0;
+				picture_registers();
+				again = 1;
+				continue;
 			}
 			pos = stream_pos();
 			stream_seek(pos);
 		}
 	}
+	if (cur)
+		fill_gaps();
 	done = cur;
 	cur = 0;
 	if (done)

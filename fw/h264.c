@@ -1007,7 +1007,6 @@ static int begin(struct slice *s)
  * them from a reference. "start": where the header of the next slice is, to read it again,
  * since the core moves the stream; ~0 for none.
  */
-#define NEXT_BLOCK	0x10b4		/* row << 16 | column */
 #define RUN_SKIPPED	0x204c
 static u32 expect;			/* the macroblock that has to come next */
 static u32 units(const struct slice *s) { return w_mb * h_mb >> (s->structure != FRAME || mbaff(s)); }

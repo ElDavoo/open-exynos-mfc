@@ -6,7 +6,7 @@ It is meant for mainline Linux, postmarketOS, LineageOS and anyone who wants to 
 
 ## State
 
-**All decoders and all encoders of the chip work: H.264, HEVC, VP8, MPEG-4 and H.263, with the unchanged Linux driver.** The driver has some faults of its own, with any firmware; corrections are in [this list](ENCODER.md#faults-of-the-linux-driver).
+**All decoders and all encoders of the chip work: H.264, HEVC, VP8, MPEG-4, H.263 and MPEG-2, with the unchanged Linux driver.** The driver has some faults of its own, with any firmware; corrections are in [this list](ENCODER.md#faults-of-the-linux-driver).
 
 | Format | Decoder | Encoder |
 |---|---|---|
@@ -16,7 +16,7 @@ It is meant for mainline Linux, postmarketOS, LineageOS and anyone who wants to 
 | MPEG-4 Part 2 (simple and advanced simple profile) | works | works |
 | H.263 (annexes D, I, J, K, T) | works | works |
 
-Pictures up to 4096x2160, 8 bits per sample. The firmware has 82 KB; the vendor's file has 778 KB.
+Pictures up to 4096x2160, 8 bits per sample. The firmware has 92 KB; the vendor's file has 778 KB.
 
 **Tested on one device only** (SM-T585). Other devices with the Exynos 7870, such as the SM-T580, and other chips with MFC v10 are untested. Other MFC versions (v5 to v9, v11, v12) have other registers; do not expect this file to work there.
 
@@ -37,10 +37,14 @@ Every picture compared with FFmpeg's, unless said otherwise.
 | MPEG-4 B pictures, against FFmpeg | about 70 dB | about 50 dB |
 | MPEG-4 global motion, picture turned (`m_gmcrot`), against FFmpeg | 42.4 dB, worst picture 34.0 | 37.5 dB, 26.7 |
 | The same with all options of Xvid (`m_xasp`) | 24 of 24 pictures, 39.8 dB | 31 pictures instead of 24 |
+| MPEG-2, 12 videos: field and frame pictures, interlaced, all tables, two official test streams | 66 to 76 dB, no lost pictures | the same; both fields in one buffer: only the first one |
+| MPEG-1 | 72 dB | the same |
+| DivX 3.11, 4 videos | equal to the vendor's in every picture | 52 to 75 dB |
+| MPEG-2, 1080 lines interlaced | 6.5 ms per picture | 7.4 ms |
 
 - The three HEVC videos that fail: `INITQP_B` is 10 bit, `PICSIZE_A` and `PICSIZE_B` are 8440 lines high.
 - MPEG-4: quality is equal to the vendor's or better. MPEG-4 and H.263 do not prescribe the inverse transform to the last bit, so their pictures are not expected to be identical to FFmpeg's.
-- H.263: annexes D, I, J, K and T behave like the vendor's firmware. Annex F works without overlapped motion compensation. Annex S is refused.
+- H.263: annexes D, I, J, K and T behave like the vendor's firmware. Annex F works without overlapped motion compensation, as with the vendor's firmware: see [REGISTERS.md](REGISTERS.md#h263-annex-f). Annex S is refused.
 - A change of the picture size within a video works in H.264, HEVC and VP8.
 - VP8's sign bias, which no encoder and none of the official test videos uses for the golden picture: `lab/vp8bias.py` writes videos with it (all four combinations, vectors from all three reference pictures). 4 of 4, 164 pictures,
   are identical to those of FFmpeg and libvpx. The vendor's firmware fails in all four, for another reason: if a picture says "golden becomes the last one, alternative becomes golden", it does that one after the other, and the alternative
@@ -48,6 +52,19 @@ Every picture compared with FFmpeg's, unless said otherwise.
 - Speed is the same as the vendor's or better: 7.4 to 7.9 ms per picture for 1080p H.264.
 
 In Android 17 with the unchanged `s5p_mfc` driver, through MediaCodec: all five decoders work; the pictures of H.264, HEVC and VP8 are identical to FFmpeg's; seeking works, as do four formats at once, the same format three times at once, and 100 sleep cycles.
+
+### Lost and damaged data
+
+Slices left out, cut off or with a wrong bit (`lab/damage.py`, `lab/conceal.py`), against the undamaged video. Mean PSNR of all pictures; more is better.
+
+| Test | This firmware | Without concealment | Vendor's |
+|---|---|---|---|
+| HEVC, one of 8 slices left out (3 runs) | 29.0 dB, all pictures | 21.9 dB, 5 of 27 pictures missing | 17.8 dB, 5 missing |
+| HEVC, a wrong bit in one of 8 slices (6 runs) | 29.7 dB, worst picture 20.6 | 22.9 dB, 8.0 | 19.8 dB, 4.0 |
+| VP8, one of 10 pictures cut off (4 runs) | 46.0 dB | 38.5 dB | 44.0 dB, 6 pictures missing |
+| MPEG-2, one of 12 slices damaged (6 runs) | 32.0 dB | | 29.1 dB |
+
+What is missing is copied from the nearest picture. After a fault that stops the core, HEVC goes on with the next slice. A wrong bit within VP8 cannot be noticed: the format has no means for it.
 
 ### Encoders
 
@@ -67,7 +84,8 @@ Known limits:
 - No 10 bit video, no 4:2:2 or 4:4:4.
 - MPEG-4 direct mode in B pictures with several video packets gives wrong blocks. The vendor's firmware does the same: it is the hardware.
 - MPEG-4 global motion with two or three warping points (turned or enlarged pictures): the core only moves, it does not turn. The firmware gives it the right motion for each macroblock while it works; within a macroblock small errors remain.
-- Little is done to hide transmission errors.
+- MPEG-2 and MPEG-1 work through the Linux driver (`lab/v4l2dec`), but this driver never decodes the buffer from which it took the headers: send the sequence header alone, before the first picture. The media service of LineageOS does not offer MPEG-2, so Android apps cannot use it.
+- DivX 3.11 has no format number in Linux (V4L2) yet, so only `lab/mfctool` can use it. DivX 4 and later are MPEG-4 and work as such.
 
 ## Security
 
@@ -77,8 +95,9 @@ A video can come from anybody, and the headers of all formats are taken apart by
 - an endless loop if all reference pictures of an HEVC slice are missing
 - numbers used without a check: collocated reference and slice address (HEVC, read far outside of a table), shift values of weighted prediction, 256 references that became 0, tile sizes beyond the picture
 - a dependent HEVC slice behind a damaged one, and new parameter sets in the middle of a picture
+- a start code directly behind the end of the data, left over from an earlier picture in the same buffer: the codec stopped for good with MPEG-4 and MPEG-2 if a header came alone, and with HEVC in one case (found on the tablet, the simulation does not know this property of the hardware)
 
-After that 348,000 inputs found nothing more, and the simulation gives the same register writes as before for 401 conformance videos. On the tablet the corrected firmware still decodes H.264 178 of 178, HEVC 140 of 143 (the three above) and VP8 25 of 25 test videos like FFmpeg, and the 47 for MPEG-4 and H.263 exactly like the version before. The codec only reaches the memory that the driver maps for it (IOMMU). Not covered: the encoders, whose input comes from the driver.
+After that 348,000 inputs found nothing more, nor did another 339,000 for the handling of lost data, MPEG-2 and DivX added later, and the simulation gives the same register writes as before for 401 conformance videos. On the tablet the corrected firmware still decodes H.264 178 of 178, HEVC 140 of 143 (the three above) and VP8 25 of 25 test videos like FFmpeg, and the 47 for MPEG-4 and H.263 exactly like the version before. The codec only reaches the memory that the driver maps for it (IOMMU). Not covered: the encoders, whose input comes from the driver.
 
 ## Build
 

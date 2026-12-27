@@ -11,6 +11,7 @@ SECTIONS {
 		__hevc_start = .; *hevc*.o(.bss* COMMON) . = ALIGN(4); __hevc_end = .;
 		__vp8_start = .; *vp8*.o(.bss* COMMON) . = ALIGN(4); __vp8_end = .;
 		__mpeg4_start = .; *mpeg4*.o(.bss* COMMON) . = ALIGN(4); __mpeg4_end = .;
+		__mpeg2_start = .; *mpeg2*.o(.bss* COMMON) . = ALIGN(4); __mpeg2_end = .;
 		*(.bss*) *(COMMON) *(.work)
 	}
 	. = ALIGN(4); __bss_end = .;

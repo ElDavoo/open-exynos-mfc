@@ -479,20 +479,51 @@ static int nothing(u32 status)
  */
 #define ROW_DONE	0x1134
 #define ROW_NEXT	0x1130
-static int decode(u32 first)
+static u32 block_number(void)
+{
+	u32 at = RD(NEXT_BLOCK);
+
+	return (at >> 16) * w_mb + (at & 0xffff);
+}
+/* waits for the end of a row, and notes from which block on there was no more data. 0 if the core got stuck */
+static u32 end_of_data;
+static int row_done(u32 reg, u32 mask, u32 end)
+{
+	u32 n = CORE_IDLE, was = ~0u, at, out = ~0u, total = w_mb * h_mb;
+
+	while (!(RD(reg) & mask) && --n) {
+		at = block_number();
+		if (at != was)
+			n = CORE_IDLE;
+		was = at;
+		if (out == ~0u && stream_pos() > end + 16)	/* it reads ahead, up to 7 bytes in videos without faults */
+			out = at;
+	}
+	if (!n)
+		out = at_most(out, block_number());
+	if (out < total) {
+		end_of_data = at_most(end_of_data, out);
+		conceal_add(out, n && reg == ROW_DONE ? at_most(total, (divide(out, w_mb) + 1) * w_mb) : total);
+	}
+	return n != 0;
+}
+static int decode(u32 first, u32 size)
 {
 	static u32 state[8][STREAM_STATE];
-	u32 n = 1u << f.parts, pos[8], row, i;
+	u32 n = 1u << f.parts, pos[9], row, i;
 
+	conceal_none();
+	end_of_data = ~0u;
 	stream_raw(first, 0, n);
-	if (n > 1) {
-		pos[0] = first + 3 * (n - 1);
-		for (i = 1; i < n; i++) {
-			u32 a = u(8), b = u(8), c = u(8);
+	pos[0] = first + 3 * (n - 1);
+	for (i = 1; i < n; i++) {
+		u32 a = u(8), b = u(8), c = u(8);
 
-			pos[i] = pos[i - 1] + (a | b << 8 | c << 16);
-		}
+		pos[i] = pos[i - 1] + (a | b << 8 | c << 16);
 	}
+	pos[n] = size;
+	for (i = 0; i <= n; i++)
+		pos[i] = at_most(size, pos[i]);
 	WR(0x2040, 0);
 	WR(0x204c, 0);
 	WR(ROW_DONE, 0);
@@ -500,7 +531,7 @@ static int decode(u32 first)
 	for (row = 0; n > 1 && row + 1 < h_mb; row++) {
 		u32 a = row & (n - 1), b = (row + 1) & (n - 1);
 
-		if (!wait_for(ROW_DONE))
+		if (!row_done(ROW_DONE, ~0u, pos[a + 1]))
 			return -1;
 		stream_save(state[a]);
 		if (row + 1 < n)
@@ -510,7 +541,9 @@ static int decode(u32 first)
 		WR(ROW_DONE, 0);
 		WR(ROW_NEXT, 1);
 	}
-	return core_finish(0);
+	if (!row_done(IRQ_STATUS, IRQ_CORE, pos[(n > 1 ? row & (n - 1) : 0) + 1]))
+		return -1;
+	return core_finish(0) || end_of_data != ~0u;
 }
 
 int vp8_frame(int last)
@@ -544,7 +577,14 @@ int vp8_frame(int last)
 #ifdef SIM
 	dump();
 #endif
-	err = decode((f.key ? 10 : 3) + f.first) ? ERR_WARNING : 0;
+	err = decode((f.key ? 10 : 3) + f.first, size) ? ERR_WARNING : 0;
+	if ((f.key ? 10 : 3) + f.first > size)		/* not even the modes of the blocks are there */
+		conceal_add(0, w_mb * h_mb);
+	if (started) {
+		struct planes p = { { luma[buf], chroma[buf] }, { luma[ref[0]], chroma[ref[0]] }, { stride[0], stride[1] }, h_mb * 16, 0 };
+
+		conceal(&p, 16, w_mb, h_mb, 0);
+	}
 	started = 1;
 	/* 9.7, in the order of the reference decoder */
 	if (f.key) {

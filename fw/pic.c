@@ -72,11 +72,17 @@ void core_clear(u32 format, u32 encode)
  */
 int core_finish(u32 tiles)
 {
-	u32 st = 0, n = CORE_WAIT, tile = 0;
+	u32 st = 0, n = CORE_WAIT, tile = 0, at, was = ~0u, same = 0;
 
+	/* working, the core comes to another block all the time */
+	while (!(RD(IRQ_STATUS) & IRQ_CORE) && --n && ++same < CORE_IDLE) {
+		at = RD(NEXT_BLOCK);
+		if (at != was)
+			same = 0;
+		was = at;
+	}
+	n = same < CORE_IDLE ? n : 0;
 	/* the status follows a moment after the interrupt */
-	while (!(RD(IRQ_STATUS) & IRQ_CORE) && --n)
-		;
 	for (n = n ? CORE_WAIT : 1; !(st = RD(CORE_STATUS)) && !tile && --n;)
 		tile = tiles && RD(0x1144) == 3;
 	WR(IRQ_CLEAR, IRQ_CORE);
@@ -92,6 +98,12 @@ int core_finish(u32 tiles)
 }
 void core_start(void)
 {
+#ifdef LAB	/* what does this register do? See mfctool */
+	u32 i;
+
+	for (i = 0; i < RD(0xf7f8) && i < 31; i++)
+		WR(RD(0xf700 + 8 * i), RD(0xf704 + 8 * i));
+#endif
 	WR(IRQ_CLEAR, IRQ_CORE);
 	WR(IRQ_CLEAR, 0);
 	WR(0x1144, 0);

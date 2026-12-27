@@ -82,7 +82,6 @@ int enc_run(void);				/* both */
 int enc_slices(u32 across, u32 total, u32 n, void (*begin)(void), void (*header)(u32 at));
 void enc_motion(u32 flags);			/* layout of the motion memory, for formats with macroblocks */
 int enc_flush(void);				/* all bytes to the memory */
-void enc_copy(u32 to, u32 from, u32 n);		/* bytes, by the copy engine */
 int until(u32 reg, u32 mask, u32 val);
 int enc_wait(u32 reg, u32 mask, u32 val);	/* the same while the core writes; ENC_FULL: it did not fit */
 static inline u32 enc_units(u32 all)		/* n for enc_slices(), as the driver wants it */

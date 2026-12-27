@@ -109,7 +109,7 @@ The host writes 0x1104 = 0, the command number to 0x1100 and 1 to 0x0044. The fi
 
 Error codes: 1 not supported, 2 no such instance, 95 no sequence header, 124 incomplete picture, 140 timeout, 160 warning (the picture has errors).
 
-Codec numbers in 0xf00c: 0 H.264, 3 MPEG-4, 8 H.263, 14 VP8, 17 HEVC (decoders).
+Codec numbers in 0xf00c: 0 H.264, 3 MPEG-4, 4 DivX 3.11, 8 H.263, 13 MPEG-2 and MPEG-1, 14 VP8, 17 HEVC (decoders).
 
 ### Registers written by the host
 
@@ -208,7 +208,7 @@ To decode a slice:
 | 0x1030 | 1: start |
 | 0x1038 | status |
 | 0x1070 | reset of the blocks |
-| 0x10b4 | the block that comes next: row << 16 \| column (used with MPEG-4) |
+| 0x10b4 | the block that comes next: row << 16 \| column. Right for all formats, also after a fault. At the end of a HEVC tile it is the first block at the right of the tile, not the one that follows in the stream |
 | 0x1130, 0x1134 | go on with the next row, a row is done (VP8 partitions) |
 | 0x1140, 0x1144 | go on with the next tile; 3: a tile is done (HEVC) |
 | 0x2034 | QP of the slice, packet or group |
@@ -250,7 +250,7 @@ It reads the stream buffer, finds start codes, takes out emulation prevention by
 
 **Load:** 0x3040 = 1, 0x3048 = 2, wait until 0x3048 reads 0, 0x3040 = 2, wait for 0x3118.
 
-**Next start code:** 0x3140 = 0, 0x3040 = 8, wait for 0x3140, then 0x3140 = 0 and 0x3040 = 0. If bit 0 was set, read raw bytes (0x3050) up to the 01 of the start code, then the header byte, then start the bit reader (0x3044 = 1, 2). For H.263 (start code of 22 bits) the search stops after the first two bytes: read these two, start the bit reader, and the next 6 bits must be 0x20.
+**Next start code:** 0x3140 = 0, 0x3040 = 8, wait for 0x3140, then 0x3140 = 0 and 0x3040 = 0. If bit 0 was set, read raw bytes (0x3050) up to the 01 of the start code, then the header byte, then start the bit reader (0x3044 = 1, 2). **The search does not stop at the end of the data** (0x3010): it looks through whole pieces of 16 bytes and also reports a start code behind the end, where a buffer that is used again still has an old picture. Reading 0x3050 there stops the ARM core for good, only a reset helps. So 0x301c + 4 must not be larger than the size of the data before the first byte is read (`lab/heads.py` makes test files for this). For H.263 (start code of 22 bits) the search stops after the first two bytes: read these two, start the bit reader, and the next 6 bits must be 0x20.
 
 **Go to a byte:** 0x3068 = 0, 0x3064 = 0, 0x3048 = 1, then 0; 0x3018 and 0x301c = the multiple of 16 below; load; read the few bytes left over from 0x3050.
 
@@ -635,6 +635,68 @@ References: a B picture has the past one in place 0 and the future one in place 
 Then 0x10b4 holds the macroblock that comes next. Read the next header with the bit reader (0x3300 + 4n to look for a marker). In a B picture the core has usually taken the resync marker already: then the bit position (0x3110 modulo 8) equals the marker length modulo 8.
 
 **Filling.** At the end of a packet a B picture leaves out the macroblocks that the following reference picture skipped; the stream has no bits for them. Set 0x1024 and 0x1028 to the block from 0x10b4, 0x204c = number of blocks to fill, start, then 0x204c = 0. The core takes them from the reference. The same works for lost data.
+
+### DivX 3.11
+
+The core of MPEG-4 with 2 in 0x1008, 0x2008, 0x8008, 0x9008 and 0x6008, otherwise the registers of an MPEG-4 picture without packets, quarter pixels or matrices. The stream unit is opened as raw (0x305c = 1). The size comes from the host in 0xf0bc and 0xf0c0.
+
+| Register | Value |
+|---|---|
+| 0x2680 | DC table |
+| 0x2684, 0x2688 | table for luma, for chroma (P: the same): 0, 1, 3 for the codes 0, 10, 11 |
+| 0x268c | motion vector table |
+| 0x2690 | macroblocks can be skipped |
+| 0x2694 | 0 (prediction across intra blocks, of WMV1?) |
+
+### H.263 annex F
+
+Four vectors per macroblock work. The overlapped motion compensation that belongs to it does not, neither here nor in the vendor's firmware (the same pictures). Two ways were tried:
+
+1. A switch in the hardware: all registers that could be one (0x2648 to 0x26fc, 0x9000 to 0x91fc, 0x9b00 to 0x9b80) were set to 1, partly 2 and 3, with a video that uses it. Nothing comes closer to the right pictures. 0x90e0 = 1 changes the prediction, for the worse.
+2. A correction by the firmware: it would need the motion vectors of all blocks. The core writes none of them to memory in H.263 (only the row of coefficients for the intra prediction).
+
+A video with annex F therefore drifts away slowly, 44 dB in the first and 37 dB in the fifth P picture in our test.
+
+## MPEG-2 and MPEG-1
+
+Core mode 2. The core takes one slice at a time and needs no work memory and no vector buffers. The stream unit is opened with 0x3038, 0x3058 and 0x305c = 0. The bit reader finds the start codes; the slice header is read up to the first macroblock, whose address increment stays in the stream.
+
+Per picture (or field), besides mode, size, type and addresses as in MPEG-4:
+
+| Register | Value |
+|---|---|
+| 0x1008, 0x2008, 0x8008, 0x9008, 0x6008 | 1: MPEG-1 |
+| 0x1010 and its copies, 0x9034 | rows of macroblocks and lines of the field, if it is one |
+| 0x1014 and its copies | 0 I, 1 P, 2 B |
+| 0x1018, 0x2018, 0x8018, 0x9018, 0x601c | 1: a field picture |
+| 0x101c, 0x201c, 0x901c, 0x6020 | 1: the bottom field |
+| 0x2050 | I picture |
+| 0x2700 | frame_pred_frame_dct (1 in MPEG-1) |
+| 0x2704 | concealment_motion_vectors |
+| 0x2708 | intra_vlc_format |
+| 0x270c | top_field_first |
+| 0x2710 | whole pixel vectors of MPEG-1: bit 0 forward, bit 1 backward |
+| 0x2714 | f_code: forward horizontal, forward vertical << 4, backward horizontal << 8, backward vertical << 12 |
+| 0x8050 | alternate_scan |
+| 0x8054 | intra_dc_precision |
+| 0x8058 | q_scale_type |
+| 0x8100, 0x8200 | 64 values each: intra and inter matrix, row by row |
+| 0x9044, 0x9048, 0x904c, 0x9058 | 1, 2, 3, 1 |
+| 0xa100, 0xa104 | luma of the past and the future frame, for references to top fields |
+| 0xa108, 0xa10c | the same for references to bottom fields. In the second field of a P picture the opposite field is in the picture itself |
+| 0xa180 to 0xa18c | chroma, in the same order |
+
+Addresses and line lengths are those of the frame, also for a field.
+
+Per slice: 0x1024 the column and 0x1028 the row of its first macroblock (the core does not take the column from the stream), 0x2034 quantiser_scale_code.
+
+## Lost data
+
+- Damaged data can stop the core for good. It shows: 0x10b4 does not change any more. 20 ms are far more than a macroblock ever needs.
+- After the reset the core can go on with the next slice (H.264, HEVC). The last two blocks before are lost, and the last two or three lines of those above.
+- HEVC: a picture can only begin in the first row. Anywhere else the core does one block and waits for the row above (0x1074 = 5, 0x10e8 = 1). To go on in row n, give it the rest as a picture of its own: sizes smaller by n rows, all picture and vector addresses further by n rows, 0x1028 counted from there.
+- The copy engine (see [ENCODER.md](ENCODER.md)) can fill in what is missing: pictures lie in memory line by line.
+- The reset 0x1070 = 0xffe, one bit more than 0xfee, hangs the whole chip. So does reading unknown registers in 0x3000 and 0x7000.
 
 ## Known faults
 

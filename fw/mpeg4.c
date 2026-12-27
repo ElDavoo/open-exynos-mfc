@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /*
  * MPEG-4 Part 2 (ISO/IEC 14496-2, Simple and Advanced Simple profile) and H.263
- * (with the annexes D, I, J, K and T). The decoder core takes one video packet,
+ * (with the annexes D, I, J, K and T), and DivX 3.11 (MS-MPEG4 version 3). The decoder core takes one video packet,
  * group of blocks or slice at a time, and leaves the bit reader at the next one.
  */
 #include "hw.h"
@@ -9,19 +9,20 @@
 #define MAX_BUFS	32
 #define PEEK(n)		RD(0x3300 + 4 * (n))	/* the next bits, without taking them */
 #define BITS_READ	0x3110
-#define NEXT_BLOCK	0x10b4			/* row << 16 | column that comes next */
 
 enum { VOP_I, VOP_P, VOP_B, VOP_S };
 
 static struct {
 	/* sequence */
-	u32 h263, verid, low_delay, w, h, res, inc_bits, interlaced, obmc_off, sprite, points, accuracy, bright;
+	u32 divx, h263, verid, low_delay, w, h, res, inc_bits, interlaced, obmc_off, sprite, points, accuracy, bright;
 	u32 quant_type, qpel, complexity, est[3], resync_off, parted, rvlc, newpred, reduced;
 	/* picture */
 	u32 type, coded, rounding, dc_thr, top_first, alt_scan, quant, fcode_f, fcode_b, time_inc;
 	s32 traj[4][2];
 	/* H.263 */
 	u32 tr, format, umv, umv_free, sac, ap, pb, aic, deblock, slices, rps, isd, aiv, mq, plus, custom_clock, cpm, rtype;
+	/* DivX 3.11: the tables */
+	u32 luma_table, chroma_table, dc_table, mv_table, skips, flip;
 	/* packet */
 	u32 x, y;
 } f;
@@ -583,7 +584,7 @@ static void picture_registers(int buf)
 	for (i = 0; i < sizeof(same) / 2; i++) {
 		WR(same[i], 0);
 		WR(same[i] + 4, CORE_MPEG4);
-		WR(same[i] + 8, f.h263);
+		WR(same[i] + 8, f.divx ? 2 : f.h263);
 		WR(same[i] + 0xc, w_mb);
 		WR(same[i] + 0x10, h_mb);
 		WR(same[i] + 0x14, type);
@@ -648,6 +649,13 @@ static void picture_registers(int buf)
 		motion_setup();
 		WR(MOTION, motion_at(w_mb / 2, h_mb / 2));
 		WR(0x2668, bits_for(w_mb * h_mb));
+		if (f.divx) {
+			WR(0x2680, f.dc_table);
+			WR(0x2684, f.luma_table);
+			WR(0x2688, f.chroma_table);
+			WR(0x268c, f.mv_table);
+			WR(0x2690, f.skips);
+		}
 	}
 
 	WR(0x801c, scratch + m.coef);
@@ -712,7 +720,7 @@ static void picture_registers(int buf)
 /* the decoder core for a packet, or for the rest of the picture */
 static int run(void)
 {
-	u32 n = CORE_WAIT, at, was = ~0u;
+	u32 n = CORE_IDLE, at, was = ~0u;
 
 	if (f.sprite != 2 || f.points < 2 || f.type != VOP_S)
 		return core_run(0);
@@ -722,6 +730,7 @@ static int run(void)
 		if (at == was)
 			continue;
 		was = at;
+		n = CORE_IDLE;
 		WR(MOTION, motion_at(at & 0xffff, at >> 16));
 	}
 	return core_finish(0);
@@ -808,6 +817,12 @@ int mpeg4_open(void *memory)
 	mpeg4_flush();
 	return 0;
 }
+int divx_open(void *memory)
+{
+	mpeg4_open(memory);
+	f.divx = f.low_delay = 1;
+	return 0;
+}
 int h263_open(void *memory)
 {
 	mpeg4_open(memory);
@@ -825,11 +840,58 @@ static void set_size(void)
 }
 
 /* reads up to the data of the next picture. 0, 1: not coded, 2: no picture here, -1: cannot be decoded */
+/*
+ * DivX 3.11: a picture has neither a start code nor its size. The latter comes from the
+ * driver (0xf0bc, 0xf0c0), as the file format has it.
+ */
+static u32 table(void) { return !u(1) ? 0 : u(1) ? 3 : 1; }
+static int divx_picture(void)
+{
+	u32 slices;
+
+	f.type = u(2);
+	if (f.type > VOP_P)
+		return -1;
+	f.quant = u(5);
+	if (!f.quant)
+		return 2;
+	f.skips = f.mv_table = 0;
+	if (f.type == VOP_I) {
+		slices = u(5);
+		if (slices != 0x17)			/* 0x16 + the number of slices: only one is known to exist */
+			return -1;
+		f.chroma_table = table();
+		f.luma_table = table();
+		f.dc_table = u(1);
+		f.rounding = 1;
+	} else {
+		f.skips = u(1);
+		f.luma_table = f.chroma_table = table();
+		f.dc_table = u(1);
+		f.mv_table = u(1);
+		f.rounding = f.flip ? !f.rounding : 0;
+	}
+	f.coded = 1;
+	return 0;
+}
+/* behind an I picture: rates, and whether P pictures round up and down in turns */
+static void divx_trailer(u32 size)
+{
+	u32 at = stream_bits();
+
+	f.flip = 0;
+	if (at + 17 <= 8 * size && 8 * size < at + 17 + 8) {
+		u(16);
+		f.flip = u(1);
+	}
+}
 static int next_picture(void)
 {
 	int code;
 	u32 verid = 1;
 
+	if (f.divx)
+		return divx_picture();
 	if (f.h263) {
 		if (stream_next_picture() < 0)
 			return 2;
@@ -855,16 +917,31 @@ static int next_picture(void)
 	return 2;
 }
 
+static void open_input(void)
+{
+	u32 a = RD(0xf5b0), from = a + RD(0xf5c0), end = a + RD(0xf5b4), size = RD(0xf5d0) - RD(0xf5c0);
+
+	if (f.divx) {
+		stream_open_raw(from, end, size);
+		stream_goto(0);
+	} else if (f.h263) {
+		stream_open_h263(from, end, size);
+	} else {
+		stream_open_mpeg4(from, end, size);
+	}
+}
 int mpeg4_header(void)
 {
 	int r;
 
 	core_reset();
 	core_clear(CORE_MPEG4, 0);
-	if (f.h263)
-		stream_open_h263(RD(0xf5b0) + RD(0xf5c0), RD(0xf5b0) + RD(0xf5b4), RD(0xf5d0) - RD(0xf5c0));
-	else
-		stream_open_mpeg4(RD(0xf5b0) + RD(0xf5c0), RD(0xf5b0) + RD(0xf5b4), RD(0xf5d0) - RD(0xf5c0));
+	open_input();
+	if (f.divx) {
+		f.w = RD(0xf0bc);
+		f.h = RD(0xf0c0);
+		valid = f.w && f.h && f.w <= 4096 && f.h <= 4096;
+	}
 	r = next_picture();
 	if (r < 0)
 		return ERR_UNSUPPORTED;
@@ -926,10 +1003,7 @@ int mpeg4_frame(int last)
 	}
 	core_reset();
 	core_clear(CORE_MPEG4, 0);
-	if (f.h263)
-		stream_open_h263(RD(0xf5b0) + RD(0xf5c0), RD(0xf5b0) + RD(0xf5b4), size);
-	else
-		stream_open_mpeg4(RD(0xf5b0) + RD(0xf5c0), RD(0xf5b0) + RD(0xf5b4), size);
+	open_input();
 	r = next_picture();
 	if (!r && (f.w != conf_w || f.h != conf_h))
 		return nothing(-1, 0, f.w * f.h < conf_w * conf_h ? 0x20 : 0x10);
@@ -966,12 +1040,14 @@ int mpeg4_frame(int last)
 			err = ERR_WARNING;
 		if (r == CORE_STALL)
 			break;
-		r = RD(NEXT_BLOCK) >> 16 < h_mb && !(f.h263 ? group() : packet());
+		r = !f.divx && RD(NEXT_BLOCK) >> 16 < h_mb && !(f.h263 ? group() : packet());
 		fill(r ? f.y * w_mb + f.x : w_mb * h_mb);
 	} while (r);
+	if (f.divx && f.type == VOP_I && !err)
+		divx_trailer(size);
 	/* a second picture in the same data: the driver sends it again from there */
 	pos = size;
-	if (!f.h263 && stream_next_nal() == 0xb6)
+	if (!f.h263 && !f.divx && stream_next_nal() == 0xb6)
 		pos = stream_pos() - 4;
 	out = buf;
 	if (f.type != VOP_B && !f.low_delay && !f.h263) {

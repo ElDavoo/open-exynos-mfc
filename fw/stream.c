@@ -39,8 +39,10 @@ static void stream_load(void)
 	poll(STREAM_READY);
 }
 
+static u32 data_size;
 static void open_as(u32 addr, u32 end, u32 size, u32 escaped, u32 kind, u32 raw)
 {
+	data_size = size;
 	WR(0x3124, 0);
 	WR(STREAM_RESET, 1);
 	WR(0x3060, 0);
@@ -62,6 +64,7 @@ static void open_as(u32 addr, u32 end, u32 size, u32 escaped, u32 kind, u32 raw)
 void stream_open(u32 addr, u32 end, u32 size) { open_as(addr, end, size, 1, 0, 0); }
 void stream_open_raw(u32 addr, u32 end, u32 size) { open_as(addr, end, size, 0, 0, 1); }
 void stream_open_mpeg4(u32 addr, u32 end, u32 size) { open_as(addr, end, size, 0, 2, 0); }
+void stream_open_mpeg2(u32 addr, u32 end, u32 size) { open_as(addr, end, size, 0, 0, 0); }
 void stream_open_h263(u32 addr, u32 end, u32 size) { open_as(addr, end, size, 0, 1, 1); }
 
 u32 stream_pos(void)
@@ -154,16 +157,28 @@ void stream_goto(u32 pos)
 		(void)u(pos & 7);
 }
 
-int stream_next_nal(void)
+/*
+ * To the next start code. The search looks at the 16 bytes that it fetched and
+ * so also finds a start code behind the end of the data, where a buffer that is
+ * used again still has an old picture. Taking a byte there stops this processor
+ * for good, so all n bytes of the start code have to be in the data.
+ */
+static int search(u32 n)
 {
-	u32 found, head, n = 8;
+	u32 found;
 
 	WR(STREAM_FOUND, 0);
 	WR(STREAM_CMD, 8);
 	found = poll(STREAM_FOUND);
 	WR(STREAM_FOUND, 0);
 	WR(STREAM_CMD, 0);
-	if (!(found & 1))
+	return found & 1 && RD(STREAM_POS) + n <= data_size;
+}
+int stream_next_nal(void)
+{
+	u32 head, n = 8;
+
+	if (!search(4))
 		return -1;
 	while (RD(STREAM_BYTE) != 1 && --n)	/* 00 00 01 */
 		;
@@ -178,14 +193,9 @@ int stream_next_nal(void)
 /* H.263: 22 bits 0000 0000 0000 0000 1000 00, the search stops after the first two bytes */
 int stream_next_picture(void)
 {
-	u32 found, i;
+	u32 i;
 
-	WR(STREAM_FOUND, 0);
-	WR(STREAM_CMD, 8);
-	found = poll(STREAM_FOUND);
-	WR(STREAM_FOUND, 0);
-	WR(STREAM_CMD, 0);
-	if (!(found & 1))
+	if (!search(3))
 		return -1;
 	for (i = 0; i < 2; i++)
 		(void)RD(STREAM_BYTE);

@@ -412,6 +412,7 @@ They happen with any firmware. Corrections: [branch `s5p-mfc-fixes`](https://git
 | Several videos at once: all instances together get 256 MiB of addresses, less 32 MiB for the firmware. With four videos of up to 1080p one of them stops ("Error getting dmabuf scatterlist") | stops in some runs | 1 GiB: 21 of 21 runs right |
 | `VIDIOC_G_SELECTION` reads the crop from registers that all instances share. Next to an H.264 video of 1920x1080 one of 1280x720 is reported as 1280x712 | wrong | right, all pictures as with one video |
 | The buffer for reading the header again takes 3 MiB of contiguous memory for at most 64 KiB | fails if memory is short | as large as the header |
+| All formats but H.264, VP8 and H.263: the driver takes the headers from the first buffer and never decodes the picture that is in the same buffer. Everything up to the next key picture is missing then. Not corrected; send the headers alone, as Android does | no picture until the next key picture | - |
 | Answer 15 (one slice of several) is handled as if the picture were done; see above. Not corrected; ours never sends it | a stream with slices is broken | - |
 
 The numbers of the profiles, the faults of VP8 and HEVC, the flush and the drain of the encoder, and the crop, are in mainline Linux as well (December 2026).

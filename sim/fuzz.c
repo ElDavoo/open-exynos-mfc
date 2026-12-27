@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /*
  * Fuzzing (libFuzzer): damaged and random videos against the firmware's decoders on a PC, with address and undefined behaviour checks. The hardware is the simulation of sim.c.
- * Input: the codec (0 H.264, 1 HEVC, 2 VP8, 3 MPEG-4, 4 H.263), then units of 2 bytes length and contents, as one V4L2 buffer each. usage: sim/fuzz.sh
+ * Input: the codec (0 H.264, 1 HEVC, 2 VP8, 3 MPEG-4, 4 H.263, 5 MPEG-2, 6 DivX 3.11), then units of 2 bytes length and contents, as one V4L2 buffer each. usage: sim/fuzz.sh
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,7 +56,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *d, size_t n)
 	if (n < 8)
 		return 0;
 	fresh();
-	codec = codecs + d[0] % 5;
+	codec = codecs + d[0] % 7;
 	d++; n--;
 	if (!context)
 		context = malloc(1 << 20);
@@ -64,6 +64,8 @@ int LLVMFuzzerTestOneInput(const unsigned char *d, size_t n)
 	codec->open(context);
 	first = unit(d, n);
 	regs[0xf5d0 / 4] = au_len;
+	regs[0xf0bc / 4] = 176;
+	regs[0xf0c0 / 4] = 144;
 	if (codec->header())
 		return 0;
 	nb = regs[0xf0f0 / 4] + 2;
