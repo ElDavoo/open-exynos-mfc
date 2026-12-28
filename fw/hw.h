@@ -82,6 +82,8 @@ int core_next_tile(u32 tiles);
 
 /* start.S */
 void cache_drop(void);
+void cache_also(const void *a, const void *b, const void *c);
+void cache_usual(void);
 void rest(void);			/* until the next reset */
 
 /* h264.c */

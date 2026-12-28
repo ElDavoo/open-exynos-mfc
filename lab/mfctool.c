@@ -330,7 +330,7 @@ restart:
 	mv_size = codec == 17 ? align(w, 64) / 64 * (align(h, 64) / 64) * 256 + 512 : align(w, 16) / 16 * (align(h, 32) / 16) * 64 + 512;
 	n_dpb += 2;
 
-	if (scratch > SCRATCH_MAX || MV + n_mv * mv_size > DPB ||
+	if (scratch > (codec == 8 ? DPB - SCRATCH : SCRATCH_MAX) || MV + n_mv * mv_size > DPB ||
 	    DPB + n_dpb * (align(luma, 4096) + align(chroma, 4096)) > (extra || trace ? EXTRA : BUF_SIZE)) {
 		fprintf(stderr, "the pictures do not fit\n");
 		goto end;
@@ -353,7 +353,7 @@ restart:
 	for (uint32_t i = 0; i < n_mv; i++)
 		R(0xf460 + 4 * i) = base + MV + i * mv_size;
 #define ROOM(check) do { \
-		room(SCRATCH + scratch, SCRATCH + SCRATCH_MAX, check, "work memory"); \
+		room(SCRATCH + scratch, scratch > SCRATCH_MAX ? SCRATCH + scratch : SCRATCH + SCRATCH_MAX, check, "work memory"); \
 		room(MV + n_mv * mv_size, DPB, check, "motion vectors"); \
 		for (uint32_t i = 0; i < n_dpb; i++) { \
 			uint32_t p = DPB + i * (align(luma, 4096) + align(chroma, 4096)); \

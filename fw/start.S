@@ -63,6 +63,42 @@ rest:	mov	r0, #0
 1:	mcr	p15, 0, r0, c7, c0, 4	@ wait for an interrupt
 	b	1b
 
+	/*
+	 * cache_also(a, b, c): the 8 MiB around these three addresses are cached as well,
+	 * until cache_usual(). They may be the same; nothing is written late there either.
+	 */
+	.globl	cache_also
+cache_also:
+	mov	r3, #0x2d		@ 8 MiB, on
+	bic	r0, r0, #0x7f0000
+	bic	r0, r0, #0xff00
+	bic	r0, r0, #0xff
+	orr	r0, r0, r3
+	bic	r1, r1, #0x7f0000
+	bic	r1, r1, #0xff00
+	bic	r1, r1, #0xff
+	orr	r1, r1, r3
+	bic	r2, r2, #0x7f0000
+	bic	r2, r2, #0xff00
+	bic	r2, r2, #0xff
+	orr	r2, r2, r3
+	ldr	r3, =0x33333		@ first what is allowed there: the firmware itself may lie in them
+	mcr	p15, 0, r3, c5, c0, 2
+	mcr	p15, 0, r3, c5, c0, 3
+	mov	r3, #0x1e
+	mcr	p15, 0, r3, c2, c0, 0
+	mcr	p15, 0, r3, c2, c0, 1
+	mcr	p15, 0, r0, c6, c2, 0
+	mcr	p15, 0, r1, c6, c3, 0
+	mcr	p15, 0, r2, c6, c4, 0
+	b	cache_drop
+	.globl	cache_usual
+cache_usual:
+	mov	r0, #0
+	mcr	p15, 0, r0, c6, c2, 0
+	mcr	p15, 0, r0, c6, c3, 0
+	mcr	p15, 0, r0, c6, c4, 0
+
 	/* the host has changed memory that the data cache may still hold */
 	.globl	cache_drop
 cache_drop:

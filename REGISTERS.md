@@ -650,12 +650,29 @@ The core of MPEG-4 with 2 in 0x1008, 0x2008, 0x8008, 0x9008 and 0x6008, otherwis
 
 ### H.263 annex F
 
-Four vectors per macroblock work. The overlapped motion compensation that belongs to it does not, neither here nor in the vendor's firmware (the same pictures). Two ways were tried:
+Four vectors per macroblock work in the core. The overlapped motion compensation that belongs to it does not, and in the vendor's firmware it is simply missing: its pictures drift away, 41 dB in the first and 34 dB in the
+fifth P picture of a video with FFmpeg's option `mv4`. Two ways do not work:
 
-1. A switch in the hardware: all registers that could be one (0x2648 to 0x26fc, 0x9000 to 0x91fc, 0x9b00 to 0x9b80) were set to 1, partly 2 and 3, with a video that uses it. Nothing comes closer to the right pictures. 0x90e0 = 1 changes the prediction, for the worse.
-2. A correction by the firmware: it would need the motion vectors of all blocks. The core writes none of them to memory in H.263 (only the row of coefficients for the intra prediction).
+1. A switch in the hardware: all registers that could be one (0x2648 to 0x26fc, 0x9000 to 0x91fc, 0x9b00 to 0x9b80) were set to 1, partly 2 and 3, with a video that uses it. Nothing comes closer to the right pictures.
+2. The vectors from memory. The core writes them to 0x2028 only if 0x2008 is not 1, that is, not in H.263. No other register from 0x2030 to 0x20fc, 0x2600 to 0x26fc, 0x8004 to 0x8080 and 0x9004 to 0x9100 changes that.
 
-A video with annex F therefore drifts away slowly, 44 dB in the first and 37 dB in the fifth P picture in our test.
+What works: **the core as a measuring instrument.** Such a picture is decoded three times more, with references made by the firmware, which lie in the work memory:
+
+| Reference | What comes out |
+|---|---|
+| grey (128) all over | 128 + what was sent for the picture, the residual |
+| brightness = 2 x column | the residual + where the block was read from, in half pixels across |
+| brightness = 2 x row | the same downwards |
+
+The differences are the vectors of all blocks (a block that is the same in all three has none, it is an intra block), whatever annexes were used to code them, and no code table is needed for that. Points that were cut off at 0 or 255
+do not count; beyond the edge of the picture the brightness does not change any more, so two points beside each other have to agree. Then the ARM core mixes the predictions (tables F.2 to F.4) and corrects the
+finished picture, before the next one refers to it. The three passes take 1.4 ms at 352x288, the mixing up to 20 ms when nearly every block moves in another way. It would be twice as slow without the cache: the
+protection unit has regions to spare, and three of 8 MiB around the pictures are cached while it lasts (`cache_also()` in `fw/start.S`).
+
+Checked with FFmpeg's encoder, which tells the error of its own reconstruction: 39.86 dB in the first P picture, the same as here; FFmpeg's decoder comes to 39.84, as it guesses the vector of the macroblock on the right.
+Not done together with annex J (the filter of the core comes after the prediction).
+
+FFmpeg writes one marker too many into the slice headers of annex K if the picture has exactly 1584 macroblocks (704x576). The vendor's firmware stops there after the first slice; ours accepts both forms.
 
 ## MPEG-2 and MPEG-1
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /*
  * MPEG-4 Part 2 (ISO/IEC 14496-2, Simple and Advanced Simple profile) and H.263
- * (with the annexes D, I, J, K and T), and DivX 3.11 (MS-MPEG4 version 3). The decoder core takes one video packet,
+ * (with the annexes D, F, I, J, K and T), and DivX 3.11 (MS-MPEG4 version 3). The decoder core takes one video packet,
  * group of blocks or slice at a time, and leaves the bit reader at the next one.
  */
 #include "hw.h"
@@ -487,7 +487,7 @@ static int picture(void)
 		if (f.slices && ufep == 1 && u(2))
 			return -1;			/* rectangular, or in any order */
 	}
-	if (f.sac || f.pb || f.rps || f.isd || f.aiv)		/* F (ap): without the overlapping, like Samsung's */
+	if (f.sac || f.pb || f.rps || f.isd || f.aiv)		/* F (ap): the core does not do the overlapping, see measure() */
 		return -1;
 	f.quant = u(5);
 	if (!f.plus) {
@@ -523,6 +523,9 @@ static int group(void)
 		if (f.cpm)
 			u(4);
 		slice_address();
+		/* FFmpeg writes a marker already for 1584 macroblocks, where the address has 11 bits; K.2 wants it for more than 11. With it, there are a 1 here and one behind the quantiser */
+		if (w_mb * h_mb == 1584 && (PEEK(7) & 0x41) == 0x41)
+			u(1);
 		f.quant = u(5);
 		u(1);
 		u(2);
@@ -542,7 +545,23 @@ static int group(void)
 }
 
 /* ---- the core ---- */
-struct layout { u32 parts, above, coef, line, end; };
+struct layout { u32 parts, above, coef, line, overlap, end; };
+/*
+ * H.263, annex F: the prediction of each block is mixed with what the vectors of its neighbours point to. The core
+ * does not do that, and tells the vectors to nobody. So it decodes such a picture three times more, with
+ * references of our own (in the work memory): grey all over, which leaves what was sent for the picture, and
+ * two whose brightness is the place, across and down, which shows where it has read. With that the firmware
+ * mixes the predictions itself (Table F.1 to F.3).
+ */
+static u32 overlap;					/* there is memory for it */
+static u32 pass;					/* 1: grey, 2: across, 3: down */
+static u32 references;					/* are there */
+static u32 overlap_stride(void) { return (16 * w_mb + 63) & ~63u; }
+static u32 overlap_size(void) { return overlap_stride() * 16 * h_mb * 13 / 2; }
+static struct layout work_layout(void);
+static void *overlap_at(u32 address) { return (void *)(address - RISC_BASE); }	/* for the processor */
+static u32 overlap_reference(u32 n) { return scratch + work_layout().overlap + (n - 1) * overlap_stride() * 16 * h_mb; }
+static u32 overlap_picture(u32 n) { return overlap_reference(n + 3); }	/* 4: colours, which nobody needs */
 static struct layout work_layout(void)
 {
 	struct layout m;
@@ -551,7 +570,8 @@ static struct layout work_layout(void)
 	m.above = f.h263 ? 0 : m.parts + 0x101e00;	/* the parts of a packet */
 	m.coef = m.above + 16 * w_mb + 16;
 	m.line = m.coef + 64 * w_mb;
-	m.end = (m.line + 512 * w_mb + 2048 + 255) & ~255u;
+	m.overlap = (m.line + 512 * w_mb + 2048 + 255) & ~255u;
+	m.end = m.overlap + (overlap ? overlap_size() : 0);
 	return m;
 }
 
@@ -715,6 +735,16 @@ static void picture_registers(int buf)
 	WR(0x6050, scratch + m.line);
 	WR(0x6054, 0);
 	WR(0x6114, 0);
+	if (pass) {
+		for (i = 0; i < 2; i++) {
+			WR(0xa084 + 4 * i, overlap_stride());
+			WR(0x602c + 4 * i, overlap_stride());
+			WR(0xa100 + 4 * i, overlap_reference(pass));
+			WR(0xa180 + 4 * i, overlap_reference(1));
+		}
+		WR(0x6038, overlap_picture(pass));
+		WR(0x603c, overlap_picture(4));
+	}
 	WR(0x102c, 1);
 }
 /* the decoder core for a packet, or for the rest of the picture */
@@ -948,6 +978,7 @@ int mpeg4_header(void)
 	if (f.h263 ? r : !valid)
 		return ERR_NO_SEQ_HEADER;
 	set_size();
+	overlap = f.h263 && f.ap && w_mb <= 88;
 	mpeg4_flush();
 	show(-1, 0, 1);
 	WR(0xf664, 0);
@@ -974,6 +1005,7 @@ int mpeg4_buffers(void)
 		luma[i] = RD(0xf160 + 4 * i);
 		chroma[i] = RD(0xf260 + 4 * i);
 	}
+	references = 0;
 	configured = 1;
 	return 0;
 }
@@ -987,6 +1019,215 @@ static int nothing(int buf, u32 type, u32 status)
 	WR(0xf654, 0);
 	WR(0xf664, 0);
 	return 0;
+}
+
+/* a picture whose header has been read */
+static int decode(int buf)
+{
+	int r, err = 0;
+
+	f.x = f.y = 0;
+	picture_registers(buf);
+	do {
+		packet_registers();
+#ifdef SIM
+		dump();
+		sim_marker = f.h263 ? 0 : f.resync_off ? 99 : marker_bits();
+#endif
+		r = run();
+		if (r)
+			err = 1;
+		if (r == CORE_STALL)
+			break;
+		r = !f.divx && RD(NEXT_BLOCK) >> 16 < h_mb && !(f.h263 ? group() : packet());
+		fill(r ? f.y * w_mb + f.x : w_mb * h_mb);
+	} while (r);
+	return err;
+}
+/* the three additional passes for annex F */
+static int measure(int buf)
+{
+	u32 s = overlap_stride(), x, y, n;
+	int bad = 0;
+
+	if (!references) {
+		volatile u32 *grey = overlap_at(overlap_reference(1)), *across = overlap_at(overlap_reference(2)), *down = overlap_at(overlap_reference(3));
+
+		for (y = 0; y < 16 * h_mb; y++)
+			for (x = 0; x < s; x += 4) {
+				*grey++ = 0x80808080;
+				*across++ = ((2 * x) & 0xff) * 0x01010101 + 0x06040200;
+				*down++ = ((2 * y) & 0xff) * 0x01010101;
+			}
+		references = 1;
+	}
+	for (n = 1; n <= 3 && !bad; n++) {
+		pass = n;
+		bad = decode(buf);
+		pass = 0;
+		core_reset();
+		core_clear(CORE_MPEG4, 0);
+		open_input();
+		next_picture();
+	}
+	return bad;
+}
+struct vector { s8 x, y; u8 own; };			/* own: the block has no vector, or it is not known */
+/* the vector of a block of 8 x 8, from the three passes */
+static struct vector vector_of(u32 bx, u32 by)
+{
+	u32 s = overlap_stride(), at = 8 * by * s + 8 * bx, x, y, differs = 0, found_x = 0, found_y = 0;
+	const u8 *g = overlap_at(overlap_picture(1) + at), *h = overlap_at(overlap_picture(2) + at), *v = overlap_at(overlap_picture(3) + at);
+	struct vector r = { 0, 0, 0 };
+	int before[8], left, a, c;
+
+	/* Neighbours have to agree: some places are beyond the edge of the picture, or where the brightness starts again from 0 */
+	{
+		/* two beside each other and two below each other in the middle: that nearly always is enough */
+		u32 i = 3 * s + 3, j = i + s;
+
+		if (g[i] - 1u < 254 && g[i + 1] - 1u < 254 && g[j] - 1u < 254 && h[i] - 1u < 254 && h[i + 1] - 1u < 254 && v[i] - 1u < 254 && v[j] - 1u < 254) {
+			a = h[i] - g[i];
+			c = v[i] - g[i];
+			if ((u8)(h[i + 1] - g[i + 1] - a) == 2 && (u8)(v[j] - g[j] - c) == 2) {
+				r.x = a + 122 - 16 * bx;
+				r.y = c + 122 - 16 * by;
+				return r;
+			}
+		}
+	}
+	for (y = 0; y < 8 && !(found_x > 1 && found_y > 1); y++, g += s, h += s, v += s)
+		for (left = 1000, x = 0; x < 8; x++) {
+			if (g[x] - 1u > 253) {
+				left = before[x] = 1000;
+				continue;
+			}
+			differs |= (g[x] ^ h[x]) | (g[x] ^ v[x]);
+			a = h[x] - 1u > 253 ? 1000 : (s8)(h[x] - g[x] + 128 - 2 * (8 * bx + x));
+			c = v[x] - 1u > 253 ? 1000 : (s8)(v[x] - g[x] + 128 - 2 * (8 * by + y));
+			if (found_x < 2 && a != 1000) {
+				/* all beyond the edge: the smallest that is possible */
+				if (a == left || !found_x || (a < 0 ? -a : a) < (r.x < 0 ? -r.x : r.x))
+					r.x = a;
+				found_x = a == left ? 2 : 1;
+			}
+			if (found_y < 2 && c != 1000) {
+				if ((y && c == before[x]) || !found_y || (c < 0 ? -c : c) < (r.y < 0 ? -r.y : r.y))
+					r.y = c;
+				found_y = y && c == before[x] ? 2 : 1;
+			}
+			left = a;
+			before[x] = c;
+		}
+	r.own = !differs || !found_x || !found_y;
+	return r;
+}
+/* the prediction with vector v for the 4 x 4 points at x, y */
+static void predict(u8 *to, const u8 *from, struct vector v, int x, int y)
+{
+	int px = x + (v.x >> 1), py = y + (v.y >> 1), right = 16 * w_mb - 1, bottom = 16 * h_mb - 1, i, j;
+	u32 one = 1 - f.rounding, s = stride[0];
+	u8 edge[25];
+	const u8 *p, *q;
+
+	if (px < 0 || py < 0 || px + 4 > right || py + 4 > bottom) {
+		for (j = 0; j < 5; j++) {
+			int l = py + j < 0 ? 0 : py + j > bottom ? bottom : py + j;
+
+			for (i = 0; i < 5; i++)
+				edge[5 * j + i] = from[l * s + (px + i < 0 ? 0 : px + i > right ? right : px + i)];
+		}
+		p = edge;
+		s = 5;
+	} else {
+		p = from + py * s + px;
+	}
+	q = v.y & 1 ? p + s : p + 1;
+	for (j = 0; j < 4; j++, p += s, q += s, to += 4) {
+		if (!((v.x | v.y) & 1))
+			for (i = 0; i < 4; i++)
+				to[i] = p[i];
+		else if (!(v.x & v.y & 1))
+			for (i = 0; i < 4; i++)
+				to[i] = (p[i] + q[i] + one) >> 1;
+		else
+			for (i = 0; i < 4; i++)
+				to[i] = (p[i] + p[i + 1] + q[i] + q[i + 1] + one + 1) >> 2;
+	}
+}
+static int same_vector(struct vector a, struct vector b) { return a.x == b.x && a.y == b.y; }
+/* a quarter of a block, at x, y: beside, above: the vectors of the neighbours there */
+static void mix_quarter(u8 *to, const u8 *sent, const u8 *from, struct vector own, struct vector above, struct vector beside, int x, int y)
+{
+	/* for the upper left quarter; the others are mirrored. The rest of 8 is for the own vector */
+	static const u8 of_above[16] = { 2, 2, 2, 2, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1 }, of_beside[16] = { 2, 1, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1, 2, 2, 1, 1 };
+	u32 i, n, mirror = (x & 4 ? 3 : 0) | (y & 4 ? 12 : 0), others = !same_vector(own, above) | !same_vector(own, beside) << 1, known = 0;
+	u8 mine[16], line[16], side[16];
+
+	if (!others)
+		return;
+	if (others & 1)
+		predict(line, from, above, x, y);
+	if (others & 2)
+		predict(side, from, beside, x, y);
+	for (n = 0; n < 16; n++) {
+		int is = to[n & 3], rest = sent[n & 3] - 128, m = is - rest, all = 4;
+
+		if (is - 1u > 253 || rest + 127u > 253) {		/* cut off: calculate it */
+			if (!known)
+				predict(mine, from, own, x, y);
+			known = 1;
+			m = mine[n];
+			if (rest + 127u > 253)
+				rest = is - m;
+		}
+		i = n ^ mirror;
+		if (others & 1)
+			all += (line[n] - m) * of_above[i];
+		if (others & 2)
+			all += (side[n] - m) * of_beside[i];
+		all = m + (all >> 3) + rest;
+		to[n & 3] = all < 0 ? 0 : all > 255 ? 255 : all;
+		if ((n & 3) == 3) {
+			to += stride[0];
+			sent += overlap_stride();
+		}
+	}
+}
+static void mix(int buf)
+{
+	static struct vector rows[3][2 * 88];		/* the row above, two of this row of macroblocks */
+	const u8 *from = overlap_at(luma[ref[0]]);
+	u32 bx, by, i, w = 2 * w_mb, s = overlap_stride();
+
+	cache_also(from, overlap_at(luma[buf]), overlap_at(overlap_picture(1)));
+	for (by = 0; by < 2 * h_mb; by++) {
+		const struct vector *r = rows[1 + (by & 1)];
+
+		if (!(by & 1))
+			for (bx = 0; bx < w; bx++) {
+				rows[0][bx] = rows[2][bx];
+				rows[1][bx] = vector_of(bx, by);
+				rows[2][bx] = vector_of(bx, by + 1);
+			}
+		for (bx = 0; bx < w; bx++) {
+			/* above, below (only within the macroblock), left, right */
+			struct vector own = r[bx], next[4] = { by ? rows[by & 1][bx] : own, by & 1 ? own : rows[2][bx], bx ? r[bx - 1] : own, bx + 1 < w ? r[bx + 1] : own };
+
+			if (own.own)
+				continue;
+			for (i = 0; i < 4; i++)
+				if (next[i].own)
+					next[i] = own;
+			for (i = 0; i < 4; i++) {
+				u32 x = 8 * bx + 4 * (i & 1), y = 8 * by + 4 * (i >> 1);
+
+				mix_quarter((u8 *)overlap_at(luma[buf]) + y * stride[0] + x, (const u8 *)overlap_at(overlap_picture(1)) + y * s + x, from,
+					    own, next[i >> 1], next[2 + (i & 1)], x, y);
+			}
+		}
+	}
+	cache_usual();
 }
 
 int mpeg4_frame(int last)
@@ -1027,22 +1268,11 @@ int mpeg4_frame(int last)
 		ref[1] = buf;
 		future_type = f.type;
 	}
-	f.x = f.y = 0;
-	picture_registers(buf);
-	do {
-		packet_registers();
-#ifdef SIM
-		dump();
-		sim_marker = f.h263 ? 0 : f.resync_off ? 99 : marker_bits();
-#endif
-		r = run();
-		if (r)
-			err = ERR_WARNING;
-		if (r == CORE_STALL)
-			break;
-		r = !f.divx && RD(NEXT_BLOCK) >> 16 < h_mb && !(f.h263 ? group() : packet());
-		fill(r ? f.y * w_mb + f.x : w_mb * h_mb);
-	} while (r);
+	r = overlap && f.ap && f.type == VOP_P && !f.deblock && !measure(buf);
+	if (decode(buf))
+		err = ERR_WARNING;
+	else if (r)
+		mix(buf);
 	if (f.divx && f.type == VOP_I && !err)
 		divx_trailer(size);
 	/* a second picture in the same data: the driver sends it again from there */
