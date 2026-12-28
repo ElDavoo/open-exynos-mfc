@@ -74,10 +74,11 @@ int LLVMFuzzerTestOneInput(const unsigned char *d, size_t n)
 	regs[0xf130 / 4] = nb;
 	regs[0xf134 / 4] = regs[0xf100 / 4];
 	regs[0xf138 / 4] = regs[0xf13c / 4] = regs[0xf600 / 4];
-	regs[0xf560 / 4] = 0x1700000;
+	regs[0xf560 / 4] = 0x40000000;
+	sim_spacing = 0x400000;
 	for (i = 0; i < 32; i++) {
-		regs[0xf160 / 4 + i] = 0x2000000 + i * 0x100000;
-		regs[0xf260 / 4 + i] = 0x2080000 + i * 0x100000;
+		regs[0xf160 / 4 + i] = 0x2000000 + i * 0x400000;
+		regs[0xf260 / 4 + i] = 0x2200000 + i * 0x400000;
 		regs[0xf460 / 4 + i] = 0x1900000 + i * 0x10000;
 	}
 	if (codec->buffers())
@@ -95,7 +96,7 @@ int LLVMFuzzerTestOneInput(const unsigned char *d, size_t n)
 		codec->frame(last);
 		st = regs[0xf608 / 4];
 		if (st == 1 || st == 2) {
-			i = (regs[0xf60c / 4] - 0x2000000) / 0x100000;
+			i = (regs[0xf60c / 4] - 0x2000000) / 0x400000;
 			if (i >= nb)					/* shows a buffer that it never got */
 				abort();
 			shown = 1u << i;

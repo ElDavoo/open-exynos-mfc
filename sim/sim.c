@@ -228,6 +228,27 @@ void sim_write(u32 reg, u32 val)
 	}
 }
 
+/* Memory that the processor uses itself (H.263, annex F): the pictures, each of its own, and the work memory. Random contents, as nobody decodes here: that gives any vectors */
+u32 sim_spacing = 0x100000;
+void cache_also(const void *a, const void *b, const void *c) { (void)a; (void)b; (void)c; }
+void cache_usual(void) { }
+void *sim_memory(u32 address)
+{
+	static struct { u8 *p; u32 size; } m[33];
+	u32 work = address >= 0x40000000, n = work ? 32 : (address - 0x2000000) / sim_spacing, at = work ? address - 0x40000000 : (address - 0x2000000) % sim_spacing;
+	u32 size = work ? regs[0xf108 / 4] : regs[0xf138 / 4] * ((regs[0xf604 / 4] + 15) & ~15u), i;
+
+	if (n > 32 || (!work && address < 0x2000000))
+		abort();
+	if (m[n].size != size) {
+		free(m[n].p);
+		m[n].p = malloc(size);
+		m[n].size = size;
+		for (i = 0; i < size; i++)
+			m[n].p[i] = (i * 2654435761u >> 13) ^ (i >> 9);
+	}
+	return m[n].p + at;
+}
 int main(int c, char **v)
 {
 	FILE *f = fopen(v[1], "rb");
@@ -252,7 +273,7 @@ int main(int c, char **v)
 	regs[0xf130 / 4] = nb;
 	regs[0xf134 / 4] = regs[0xf100 / 4];
 	regs[0xf138 / 4] = regs[0xf13c / 4] = regs[0xf600 / 4];
-	regs[0xf560 / 4] = 0x1700000;
+	regs[0xf560 / 4] = 0x40000000;
 	for (i = 0; i < 32; i++) {
 		regs[0xf160 / 4 + i] = 0x2000000 + i * 0x100000;
 		regs[0xf260 / 4 + i] = 0x2080000 + i * 0x100000;
